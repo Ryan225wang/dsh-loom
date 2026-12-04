@@ -1,0 +1,53 @@
+{
+  "name": "dsh-loom",
+  "version": "1.0.0",
+  "description": "跨会话记忆 for DeepSeek Harness：三通道检索、压缩时摘要与观察抽取、token 预算注入、可治理可遗忘。",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json",
+    "./client": "./client.js"
+  },
+  "files": [
+    "lib/",
+    "client.js",
+    "cordis.patch.yml",
+    "docs/"
+  ],
+  "license": "MIT",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "memory",
+    "sqlite",
+    "retrieval"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "engines": {
+      "dsh": ">=0.2.2-rc.1 <0.2.3-0"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings-plugins"
+      ]
+    }
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.18.1",
+    "sqlite-vec": "^0.1.9"
+  },
+  "optionalDependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "onnxruntime-node": "^1.20.0",
+    "sqlite-vec-windows-x64": "*"
+  },
+  "scripts": {
+    "test": "node test/run.mjs"
+  }
+}

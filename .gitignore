@@ -1,0 +1,69 @@
+# ---- 依赖与构建产物 ----
+node_modules/
+dist/**/node_modules/
+dist/**/.cache/
+*.log
+
+# ---- 模型权重（体积大，装插件时自动下载） ----
+**/*.onnx
+**/*.onnx.data
+**/*.wasm
+**/*.dll
+**/*.so
+**/*.so.*
+**/*.dylib
+eval/bench/m0/models/
+
+# ---- 评测数据与产物（可重新生成，且部分有许可限制） ----
+eval/bench/bench/data/
+eval/bench/bench/lme/s.json
+eval/bench/bench/lme/oracle.json
+eval/bench/bench/lme/s-subset.json
+eval/bench/bench/lme/ku-subset.json
+eval/bench/bench/lme/pref-subset.json
+eval/bench/bench/lme/ms-subset.json
+eval/bench/bench/preds*.json
+eval/bench/bench/obs-*.json
+eval/bench/bench/locomo-*.json
+eval/bench/bench/official-scores.json
+eval/bench/bench/runs/
+eval/bench/bench/both-wrong*.json
+eval/bench/bench/derive-*.json
+eval/bench/bench/reader-miss.json
+eval/bench/bench/miss-analysis.json
+eval/bench/bench/rollup-slots.json
+eval/bench/bench/slot-ab.json
+eval/bench/bench/cluster-ab.json
+eval/bench/bench/xmerge-ab.json
+eval/bench/bench/sweep-result.json
+eval/bench/bench/ctx-ab.json
+eval/bench/bench/*.zstd
+
+# ---- 会话日志与凭据（绝不入库） ----
+*.zstd
+.credentials*
+*.key
+*.pem
+
+# ---- 运行期数据 ----
+~/.dsh/memory/
+# ---- 第三方源码快照（只保留综述，不转发别人的代码） ----
+research/sources-2026-12-02/
+research/raw/
+
+# ---- 评测中间产物（preds / 打分 / 中间 JSON，全部可重新生成） ----
+eval/bench/bench/*.json
+eval/bench/bench/lme/*.json
+eval/bench/bench/m0/**/*.json
+
+# 记忆抽取的原始产物（含真实凭据，绝不入库）
+scripts/sweep-result.json
+scripts/*-result.json
+
+# 推送辅助产物
+COMMIT_MSG.txt
+.push-result.json
+
+# Python 缓存
+__pycache__/
+*.pyc

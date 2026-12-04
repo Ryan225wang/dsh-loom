@@ -1,0 +1,8 @@
+# M0 验证产物：依赖与模型不入库
+node_modules/
+models/
+*.db
+*.db-wal
+*.db-shm
+graphs/*.onnx
+package-lock.json

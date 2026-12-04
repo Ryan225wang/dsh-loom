@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dsh-loom · 项目展板</title>
+<style>
+  :root{
+    --bg:#0e1116; --panel:#161b22; --panel2:#1c232c; --line:#2a313a;
+    --fg:#e6edf3; --dim:#8b949e; --acc:#58a6ff; --ok:#3fb950; --warn:#d29922; --bad:#f85149;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  .wrap{max-width:1180px;margin:0 auto;padding:28px 20px 60px}
+  header{display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px;border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:22px}
+  h1{font-size:22px;margin:0;letter-spacing:.3px}
+  .sub{color:var(--dim);font-size:13px}
+  .tag{font:12px var(--mono);padding:2px 8px;border:1px solid var(--line);border-radius:999px;color:var(--dim)}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:26px}
+  .kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+  .kpi .n{font:600 24px/1.2 var(--mono);color:var(--acc)}
+  .kpi .l{color:var(--dim);font-size:12px;margin-top:4px}
+  .kpi .h{color:var(--dim);font-size:11px;margin-top:2px;font-family:var(--mono)}
+  h2{font-size:15px;margin:28px 0 12px;color:var(--fg);font-weight:600}
+  h2::before{content:"";display:inline-block;width:3px;height:14px;background:var(--acc);margin-right:8px;vertical-align:-2px;border-radius:2px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line)}
+  th{color:var(--dim);font-weight:500;font-size:12px}
+  td.num,th.num{text-align:right;font-family:var(--mono)}
+  tr:last-child td{border-bottom:none}
+  .bar{height:7px;border-radius:4px;background:var(--panel2);overflow:hidden;min-width:80px}
+  .bar>i{display:block;height:100%;background:var(--acc);border-radius:4px}
+  .bar.ok>i{background:var(--ok)} .bar.bad>i{background:var(--bad)} .bar.warn>i{background:var(--warn)}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:860px){.grid2{grid-template-columns:1fr}}
+  ul{margin:8px 0 0;padding-left:20px}
+  li{margin:5px 0}
+  code{font-family:var(--mono);background:var(--panel2);padding:1px 5px;border-radius:4px;font-size:12px}
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)} .dim{color:var(--dim)}
+  .pill{display:inline-block;font:11px var(--mono);padding:1px 7px;border-radius:999px;border:1px solid var(--line)}
+  .pill.ok{border-color:#1f6f34;color:var(--ok)} .pill.bad{border-color:#7a2621;color:var(--bad)}
+  .layers{display:grid;gap:6px}
+  .layer{display:grid;grid-template-columns:52px 1fr;gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 14px}
+  .layer b{font:600 12px var(--mono);color:var(--acc)}
+  .layer span{color:var(--dim);font-size:12.5px}
+  .foot{margin-top:34px;padding-top:14px;border-top:1px solid var(--line);color:var(--dim);font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div>
+    <h1>dsh-loom · 项目展板</h1>
+    <div class="sub">DSH 跨会话记忆插件 · 记忆不是"存对话"，是"给每条记忆定价"</div>
+  </div>
+  <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
+    <span class="tag">v0.2.0</span>
+    <span class="tag">schema v12</span>
+    <span class="tag">38 suites green</span>
+    <span class="tag" id="ts"></span>
+  </div>
+</header>
+
+<div class="kpis">
+  <div class="kpi"><div class="n">0.4959</div><div class="l">LoCoMo 非对抗 F1（我们最好）</div><div class="h">双单元 3块+5事实</div></div>
+  <div class="kpi"><div class="n">0.6074</div><div class="l">同 reader full-context 天花板</div><div class="h">还差 11.2</div></div>
+  <div class="kpi"><div class="n">76.8%</div><div class="l">LongMemEval oracle 准确率</div><div class="h">500 题 · 只给证据</div></div>
+  <div class="kpi"><div class="n">87.5%</div><div class="l">知识更新（KU）</div><div class="h">72 题 · 官方宽松口径</div></div>
+  <div class="kpi"><div class="n">70.0%</div><div class="l">拒答（ABS）</div><div class="h">30 题 · 分辨率 ±14pp</div></div>
+  <div class="kpi"><div class="n">97</div><div class="l">真实库记忆条数</div><div class="h">440 实体 / 578 关联</div></div>
+</div>
+
+<h2>LoCoMo：我们在哪（1986 题，官方 F1，同 reader 可比）</h2>
+<div class="card">
+<table>
+  <tr><th>臂</th><th class="num">token</th><th class="num">F1</th><th>非对抗 F1</th><th class="num">多跳</th><th class="num">时序</th><th class="num">单跳</th></tr>
+  <tr><td><b>full-context（天花板）</b></td><td class="num">24,576</td><td class="num">0.5800</td>
+      <td><div style="display:flex;align-items:center;gap:8px"><div class="bar ok" style="flex:1"><i style="width:60.7%"></i></div><span class="num">0.6074</span></div></td>
+      <td class="num">0.469</td><td class="num">0.579</td><td class="num">0.698</td></tr>
+  <tr><td><b>双单元 3块+5事实（产品形态）</b> <span class="pill ok">当前最好</span></td><td class="num">1,637</td><td class="num">0.5682</td>
+      <td><div style="display:flex;align-items:center;gap:8px"><div class="bar" style="flex:1"><i style="width:49.6%"></i></div><span class="num">0.4959</span></div></td>
+      <td class="num">0.249</td><td class="num">0.573</td><td class="num">0.576</td></tr>
+  <tr><td>纯块 K=5</td><td class="num">1,994</td><td class="num">0.5616</td>
+      <td><div style="display:flex;align-items:center;gap:8px"><div class="bar" style="flex:1"><i style="width:49.0%"></i></div><span class="num">0.4897</span></div></td>
+      <td class="num">0.286</td><td class="num">0.487</td><td class="num">0.584</td></tr>
+  <tr><td>observation 单元（旧最好）</td><td class="num">800</td><td class="num">0.5571</td>
+      <td><div style="display:flex;align-items:center;gap:8px"><div class="bar" style="flex:1"><i style="width:44.9%"></i></div><span class="num">0.4488</span></div></td>
+      <td class="num">0.204</td><td class="num">0.546</td><td class="num">0.531</td></tr>
+  <tr><td>对话轮 + 软拒答</td><td class="num">1,000</td><td class="num">0.4218</td>
+      <td><div style="display:flex;align-items:center;gap:8px"><div class="bar warn" style="flex:1"><i style="width:37.1%"></i></div><span class="num">0.3705</span></div></td>
+      <td class="num">0.162</td><td class="num">0.414</td><td class="num">0.439</td></tr>
+  <tr><td>对话轮 + 严格拒答（旧基线）</td><td class="num">1,000</td><td class="num">0.3793</td>
+      <td><div style="display:flex;align-items:center;gap:8px"><div class="bar warn" style="flex:1"><i style="width:31.0%"></i></div><span class="num">0.3098</span></div></td>
+      <td class="num">0.135</td><td class="num">0.257</td><td class="num">0.407</td></tr>
+</table>
+<div class="dim" style="margin-top:10px;font-size:12px">
+  ⚠ 两个口径必须分开说：<b>记忆层 0.3793</b>（固定答题政策，衡量记忆本身）／<b>产品层 0.4218</b>（宽松拒答）。
+  非对抗 = 剔除对抗类后的加权 F1，防"拒答即得分"。
+</div>
+</div>
+
+<h2>LongMemEval：换基准后第一次有数</h2>
+<div class="grid2">
+  <div class="card">
+    <div style="font-weight:600;margin-bottom:8px">oracle 档（500 题，只给证据 session）</div>
+    <table>
+      <tr><th>题型</th><th class="num">正确率</th><th class="num">题数</th></tr>
+      <tr><td>single-session-user</td><td class="num ok">95.3%</td><td class="num">64</td></tr>
+      <tr><td>single-session-assistant</td><td class="num ok">94.6%</td><td class="num">56</td></tr>
+      <tr><td><b>knowledge-update</b></td><td class="num ok">87.5%</td><td class="num">72</td></tr>
+      <tr><td>temporal-reasoning</td><td class="num">74.0%</td><td class="num">127</td></tr>
+      <tr><td><b>abstention</b></td><td class="num warn">70.0%</td><td class="num">30</td></tr>
+      <tr><td>multi-session</td><td class="num warn">66.9%</td><td class="num">121</td></tr>
+      <tr><td>single-session-preference</td><td class="num bad">36.7%</td><td class="num">30</td></tr>
+      <tr><td><b>overall</b></td><td class="num"><b>76.8%</b></td><td class="num">500</td></tr>
+    </table>
+  </div>
+  <div class="card">
+    <div style="font-weight:600;margin-bottom:8px">S 档（真实检索，haystack 每题 498KB）</div>
+    <table>
+      <tr><th>臂</th><th class="num">题数</th><th class="num">准确率</th></tr>
+      <tr><td>full-context 基线</td><td class="num">118</td><td class="num ok">78.8%</td></tr>
+      <tr><td><b>我们的检索（5 块）</b></td><td class="num">23</td><td class="num bad">52.2%</td></tr>
+      <tr><td>差距</td><td class="num">—</td><td class="num bad">−26.6</td></tr>
+    </table>
+    <div class="dim" style="margin-top:10px;font-size:12px">
+      和 LoCoMo 上同一个结论：<b>我们的检索在真实 haystack 上仍落后 full-context 约 26 分</b>。
+      n=23，CI 很宽（±20pp），只能定性。
+    </div>
+  </div>
+</div>
+
+<h2>机制实验：哪些有用、哪些是负结果</h2>
+<div class="card">
+<table>
+  <tr><th>机制</th><th>做法</th><th class="num">效果</th><th>结论</th></tr>
+  <tr><td><b>A · 512-token 完整块</b></td><td>写入时不抽取、按 512 token 切块，块与事实双单元并行检索</td>
+      <td class="num ok">+4.7 非对抗</td><td><span class="pill ok">有效，已进产品</span></td></tr>
+  <tr><td>B · 证据引导二轮扩展</td><td>第一轮取证据 → 抽稀有词 → 第二轮 BM25</td>
+      <td class="num">0（三版）</td><td><span class="pill bad">无效</span></td></tr>
+  <tr><td>C · 非破坏性时间版本</td><td>冲突不覆盖：写新行 + 旧行 valid_to/superseded_by + supersedes 边</td>
+      <td class="num">测不出</td><td><span class="pill ok">正确性修复</span></td></tr>
+  <tr><td>D · 双强度记忆</td><td>S 只增不减 / R 幂律衰减，事件日志投影，active→dormant→archived，无"到期即删"</td>
+      <td class="num">测不出</td><td><span class="pill ok">正确性修复</span></td></tr>
+  <tr><td>E · 写入时预期查询</td><td>让模型写"未来会怎么问"，线索向量参与检索</td>
+      <td class="num bad">−3.7 命中</td><td><span class="pill bad">无效</span></td></tr>
+  <tr><td>F · 注入格式（JSON/CoN/顺序）</td><td>同一份检索结果换摆法</td>
+      <td class="num">±0.6</td><td><span class="pill bad">无空间</span></td></tr>
+  <tr><td>G · 实体通道 + 2-hop</td><td>实体锚定检索，二跳扩展</td>
+      <td class="num bad">−2.7 / 0</td><td><span class="pill bad">负结果</span></td></tr>
+  <tr><td>H · 检索调参（k / 停用词 / 条数）</td><td>RRF k 60→10、FTS 去停用词、注入 5/10/20</td>
+      <td class="num">召回 +3~5，F1 +0.3~1.3</td><td><span class="pill bad">召回≠F1</span></td></tr>
+  <tr><td>I · 答题政策（软拒答）</td><td>"整条话题都没提到才拒答"，允许直接支撑的推断</td>
+      <td class="num ok">+4.25</td><td><span class="pill ok">已采纳</span></td></tr>
+</table>
+</div>
+
+<h2>架构：五层（schema v12）</h2>
+<div class="layers">
+  <div class="layer"><b>L7 接入</b><span>hooks（created / pre-step / session-event）· 7 工具（remember/update/search/read/forget/outline/open）· 11 命令</span></div>
+  <div class="layer"><b>L6 组装</b><span>预算阶梯（L1 600 / L2 800）· 纯函数渲染（绝对日期，禁相对时间）· 【记忆】+【相关原文】两段</span></div>
+  <div class="layer"><b>L5 检索</b><span>去停用词 → 四通道（exact/dense/sparse/entity）→ RRF k=10 → 1-hop → rank（score 加权/admit/MMR）→ 取 5</span></div>
+  <div class="layer"><b>L4 索引</b><span>FTS5（bigram）· vec0（1024）· 稀疏倒排 · 实体锚定 · chunk_fts（原文块）</span></div>
+  <div class="layer"><b>L3 存储</b><span>memory（note/digest/observation）· doc+chunk（行锚定）· entity · edge（含 supersedes）· memory_event · history · audit</span></div>
+  <div class="layer"><b>L2 生命周期</b><span>写入七步 · 评分闸门 0.35 · 归并/取代（非破坏）· 冷热×分数寿命 · 双强度 stage</span></div>
+  <div class="layer"><b>L1 嵌入</b><span>BGE-M3（dml/cpu/off）；缺失自动降级纯词法，任何一环失败不阻塞对话</span></div>
+  <div class="layer"><b>L0 介质</b><span>单文件 SQLite（~/.dsh/memory/loom.db）+ append-only 文件（sessions/ + MEMORY.md 索引页）</span></div>
+</div>
+
+<h2>下一步</h2>
+<div class="grid2">
+  <div class="card">
+    <div style="font-weight:600;margin-bottom:6px">卡点</div>
+    <ul>
+      <li><b>S 档跑不动</b>：118 题每题建库会让进程静默崩溃；改成纯内存+词法预筛后，全量仍需 ~1 小时。</li>
+      <li><b>严格 KU 口径未做</b>：官方"旧值同时出现也算对"，测不出机制 C 有没有真的覆盖。</li>
+      <li><b>preference 类 36.7%</b>：需要推断偏好而非查事实，规则偏保守。</li>
+    </ul>
+  </div>
+  <div class="card">
+    <div style="font-weight:600;margin-bottom:6px">候选动作</div>
+    <ul>
+      <li>把 S 档做成"一次建库、多题复用"（同 haystack 的题共用）</li>
+      <li>加严格 KU 子指标，验证版本链</li>
+      <li>multi-session（66.9%）用块单元再攻一轮</li>
+    </ul>
+  </div>
+</div>
+
+<div class="foot">
+  数字来源：<code>eval/bench/bench/REPORT-TUNING-SUMMARY.md</code>（全量台账）·
+  <code>design/TUNING-REPORT.md</code>（调优过程）·
+  <code>eval/bench/bench/lme/REPORT-LME-ORACLE.md</code>（LME oracle）·
+  <code>design/CURRENT.md</code>（当前方案）
+  <br>所有数字同 reader、同判分；跨条件不可比。judge 为 deepseek-v4.1-flash，<b>不可与公开榜直接比</b>。
+</div>
+
+</div>
+<script>
+  document.getElementById('ts').textContent = new Date().toISOString().slice(0,16).replace('T',' ')
+</script>
+</body>
+</html>

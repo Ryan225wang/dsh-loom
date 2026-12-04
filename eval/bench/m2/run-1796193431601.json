@@ -1,0 +1,607 @@
+{
+  "ts": "2026-12-02T06:37:11.600Z",
+  "backend": "dml",
+  "modelDir": "C:/Users/<user>/Desktop/agent/memory/eval/bench/m0/models/bge-m3-sparse",
+  "summary": [
+    {
+      "arm": "B",
+      "perCat": {
+        "symbol": {
+          "n": 4,
+          "hit": 4,
+          "misinject": 0
+        },
+        "paraphrase": {
+          "n": 5,
+          "hit": 5,
+          "misinject": 0
+        },
+        "crosslingual": {
+          "n": 4,
+          "hit": 0,
+          "misinject": 0
+        },
+        "temporal": {
+          "n": 3,
+          "hit": 3,
+          "misinject": 0
+        },
+        "abstain": {
+          "n": 8,
+          "hit": 0,
+          "misinject": 1
+        }
+      },
+      "semantic": 0.556,
+      "misinjectRate": 0.125,
+      "p50": 0.4,
+      "p95": 0.8
+    },
+    {
+      "arm": "C",
+      "perCat": {
+        "symbol": {
+          "n": 4,
+          "hit": 4,
+          "misinject": 0
+        },
+        "paraphrase": {
+          "n": 5,
+          "hit": 5,
+          "misinject": 0
+        },
+        "crosslingual": {
+          "n": 4,
+          "hit": 4,
+          "misinject": 0
+        },
+        "temporal": {
+          "n": 3,
+          "hit": 3,
+          "misinject": 0
+        },
+        "abstain": {
+          "n": 8,
+          "hit": 0,
+          "misinject": 1
+        }
+      },
+      "semantic": 1,
+      "misinjectRate": 0.125,
+      "p50": 80.9,
+      "p95": 100.7
+    }
+  ],
+  "deltaSemantic": 0.444,
+  "verdict": "PASS: 向量通道值得保留",
+  "rows": [
+    {
+      "arm": "B",
+      "rows": [
+        {
+          "q": "ERR_4471 怎么排查",
+          "cat": "symbol",
+          "expect": [
+            "m01"
+          ],
+          "got": [
+            "m01"
+          ],
+          "ms": 1.6,
+          "injected": 1
+        },
+        {
+          "q": "build.mjs 是干什么的",
+          "cat": "symbol",
+          "expect": [
+            "m02"
+          ],
+          "got": [
+            "m02"
+          ],
+          "ms": 0.6,
+          "injected": 1
+        },
+        {
+          "q": "KV_CACHE_TTL 设多少合适",
+          "cat": "symbol",
+          "expect": [
+            "m03"
+          ],
+          "got": [
+            "m03"
+          ],
+          "ms": 0.6,
+          "injected": 1
+        },
+        {
+          "q": "lib/ 目录是怎么来的",
+          "cat": "symbol",
+          "expect": [
+            "m02"
+          ],
+          "got": [
+            "m02"
+          ],
+          "ms": 0.4,
+          "injected": 1
+        },
+        {
+          "q": "缓存满了以后该丢弃哪些数据",
+          "cat": "paraphrase",
+          "expect": [
+            "m04"
+          ],
+          "got": [
+            "m08",
+            "m04"
+          ],
+          "ms": 0.8,
+          "injected": 2
+        },
+        {
+          "q": "你回答问题时应该怎么组织语言",
+          "cat": "paraphrase",
+          "expect": [
+            "m05"
+          ],
+          "got": [
+            "m05"
+          ],
+          "ms": 0.5,
+          "injected": 1
+        },
+        {
+          "q": "怎么避免库里出现重复条目",
+          "cat": "paraphrase",
+          "expect": [
+            "m06"
+          ],
+          "got": [
+            "m06",
+            "m04"
+          ],
+          "ms": 0.5,
+          "injected": 2
+        },
+        {
+          "q": "上下文被裁剪之后要注意什么",
+          "cat": "paraphrase",
+          "expect": [
+            "m07"
+          ],
+          "got": [
+            "m07"
+          ],
+          "ms": 0.7,
+          "injected": 1
+        },
+        {
+          "q": "如何防止长尾延迟被忽略",
+          "cat": "paraphrase",
+          "expect": [
+            "m10"
+          ],
+          "got": [
+            "m10"
+          ],
+          "ms": 0.5,
+          "injected": 1
+        },
+        {
+          "q": "what is the maximum number of database connections",
+          "cat": "crosslingual",
+          "expect": [
+            "m08"
+          ],
+          "got": [],
+          "ms": 0.4,
+          "injected": 0
+        },
+        {
+          "q": "how do we deploy a new release",
+          "cat": "crosslingual",
+          "expect": [
+            "m09"
+          ],
+          "got": [],
+          "ms": 0.2,
+          "injected": 0
+        },
+        {
+          "q": "why not just look at the average latency",
+          "cat": "crosslingual",
+          "expect": [
+            "m10"
+          ],
+          "got": [],
+          "ms": 0.2,
+          "injected": 0
+        },
+        {
+          "q": "how many connections are allowed in production",
+          "cat": "crosslingual",
+          "expect": [
+            "m08"
+          ],
+          "got": [],
+          "ms": 0.1,
+          "injected": 0
+        },
+        {
+          "q": "存储方案以前用的是什么",
+          "cat": "temporal",
+          "expect": [
+            "m11"
+          ],
+          "got": [
+            "m11"
+          ],
+          "ms": 0.8,
+          "injected": 1
+        },
+        {
+          "q": "检索方式改过吗",
+          "cat": "temporal",
+          "expect": [
+            "m12"
+          ],
+          "got": [
+            "m12",
+            "m06"
+          ],
+          "ms": 0.5,
+          "injected": 2
+        },
+        {
+          "q": "之前是怎么做的后来改成了什么",
+          "cat": "temporal",
+          "expect": [
+            "m11",
+            "m12"
+          ],
+          "got": [
+            "m11",
+            "m12"
+          ],
+          "ms": 0.5,
+          "injected": 2
+        },
+        {
+          "q": "公司的股票代码是多少",
+          "cat": "abstain",
+          "expect": [],
+          "got": [
+            "m17"
+          ],
+          "ms": 0.4,
+          "injected": 1
+        },
+        {
+          "q": "年假有几天",
+          "cat": "abstain",
+          "expect": [],
+          "got": [],
+          "ms": 0.2,
+          "injected": 0
+        },
+        {
+          "q": "中午吃什么",
+          "cat": "abstain",
+          "expect": [],
+          "got": [],
+          "ms": 0.1,
+          "injected": 0
+        },
+        {
+          "q": "rust 的 async 运行时怎么选",
+          "cat": "abstain",
+          "expect": [],
+          "got": [],
+          "ms": 0.2,
+          "injected": 0
+        },
+        {
+          "q": "如何配置 kubernetes 的 ingress",
+          "cat": "abstain",
+          "expect": [],
+          "got": [],
+          "ms": 0.1,
+          "injected": 0
+        },
+        {
+          "q": "git rebase 和 merge 的区别",
+          "cat": "abstain",
+          "expect": [],
+          "got": [],
+          "ms": 0.1,
+          "injected": 0
+        },
+        {
+          "q": "明天天气怎么样",
+          "cat": "abstain",
+          "expect": [],
+          "got": [],
+          "ms": 0.2,
+          "injected": 0
+        },
+        {
+          "q": "推荐一本讲统计学习的书",
+          "cat": "abstain",
+          "expect": [],
+          "got": [],
+          "ms": 0.2,
+          "injected": 0
+        }
+      ]
+    },
+    {
+      "arm": "C",
+      "rows": [
+        {
+          "q": "ERR_4471 怎么排查",
+          "cat": "symbol",
+          "expect": [
+            "m01"
+          ],
+          "got": [
+            "m01"
+          ],
+          "ms": 80.9,
+          "injected": 1
+        },
+        {
+          "q": "build.mjs 是干什么的",
+          "cat": "symbol",
+          "expect": [
+            "m02"
+          ],
+          "got": [
+            "m02"
+          ],
+          "ms": 74.2,
+          "injected": 1
+        },
+        {
+          "q": "KV_CACHE_TTL 设多少合适",
+          "cat": "symbol",
+          "expect": [
+            "m03"
+          ],
+          "got": [
+            "m03"
+          ],
+          "ms": 82.4,
+          "injected": 1
+        },
+        {
+          "q": "lib/ 目录是怎么来的",
+          "cat": "symbol",
+          "expect": [
+            "m02"
+          ],
+          "got": [
+            "m02"
+          ],
+          "ms": 96.7,
+          "injected": 1
+        },
+        {
+          "q": "缓存满了以后该丢弃哪些数据",
+          "cat": "paraphrase",
+          "expect": [
+            "m04"
+          ],
+          "got": [
+            "m04",
+            "m08"
+          ],
+          "ms": 79.2,
+          "injected": 2
+        },
+        {
+          "q": "你回答问题时应该怎么组织语言",
+          "cat": "paraphrase",
+          "expect": [
+            "m05"
+          ],
+          "got": [
+            "m05"
+          ],
+          "ms": 76.5,
+          "injected": 1
+        },
+        {
+          "q": "怎么避免库里出现重复条目",
+          "cat": "paraphrase",
+          "expect": [
+            "m06"
+          ],
+          "got": [
+            "m06",
+            "m04"
+          ],
+          "ms": 75.5,
+          "injected": 2
+        },
+        {
+          "q": "上下文被裁剪之后要注意什么",
+          "cat": "paraphrase",
+          "expect": [
+            "m07"
+          ],
+          "got": [
+            "m07"
+          ],
+          "ms": 76.7,
+          "injected": 1
+        },
+        {
+          "q": "如何防止长尾延迟被忽略",
+          "cat": "paraphrase",
+          "expect": [
+            "m10"
+          ],
+          "got": [
+            "m10"
+          ],
+          "ms": 75.4,
+          "injected": 1
+        },
+        {
+          "q": "what is the maximum number of database connections",
+          "cat": "crosslingual",
+          "expect": [
+            "m08"
+          ],
+          "got": [
+            "m08"
+          ],
+          "ms": 75.2,
+          "injected": 1
+        },
+        {
+          "q": "how do we deploy a new release",
+          "cat": "crosslingual",
+          "expect": [
+            "m09"
+          ],
+          "got": [
+            "m09"
+          ],
+          "ms": 77.7,
+          "injected": 1
+        },
+        {
+          "q": "why not just look at the average latency",
+          "cat": "crosslingual",
+          "expect": [
+            "m10"
+          ],
+          "got": [
+            "m10"
+          ],
+          "ms": 79.2,
+          "injected": 1
+        },
+        {
+          "q": "how many connections are allowed in production",
+          "cat": "crosslingual",
+          "expect": [
+            "m08"
+          ],
+          "got": [
+            "m08"
+          ],
+          "ms": 82.1,
+          "injected": 1
+        },
+        {
+          "q": "存储方案以前用的是什么",
+          "cat": "temporal",
+          "expect": [
+            "m11"
+          ],
+          "got": [
+            "m11"
+          ],
+          "ms": 97.7,
+          "injected": 1
+        },
+        {
+          "q": "检索方式改过吗",
+          "cat": "temporal",
+          "expect": [
+            "m12"
+          ],
+          "got": [
+            "m12",
+            "m06"
+          ],
+          "ms": 77.5,
+          "injected": 2
+        },
+        {
+          "q": "之前是怎么做的后来改成了什么",
+          "cat": "temporal",
+          "expect": [
+            "m11",
+            "m12"
+          ],
+          "got": [
+            "m12",
+            "m11"
+          ],
+          "ms": 78.2,
+          "injected": 2
+        },
+        {
+          "q": "公司的股票代码是多少",
+          "cat": "abstain",
+          "expect": [],
+          "got": [
+            "m17"
+          ],
+          "ms": 97.9,
+          "injected": 1
+        },
+        {
+          "q": "年假有几天",
+          "cat": "abstain",
+          "expect": [],
+          "got": [],
+          "ms": 104.7,
+          "injected": 0
+        },
+        {
+          "q": "中午吃什么",
+          "cat": "abstain",
+          "expect": [],
+          "got": [],
+          "ms": 100.7,
+          "injected": 0
+        },
+        {
+          "q": "rust 的 async 运行时怎么选",
+          "cat": "abstain",
+          "expect": [],
+          "got": [],
+          "ms": 86.4,
+          "injected": 0
+        },
+        {
+          "q": "如何配置 kubernetes 的 ingress",
+          "cat": "abstain",
+          "expect": [],
+          "got": [],
+          "ms": 81.9,
+          "injected": 0
+        },
+        {
+          "q": "git rebase 和 merge 的区别",
+          "cat": "abstain",
+          "expect": [],
+          "got": [],
+          "ms": 82.7,
+          "injected": 0
+        },
+        {
+          "q": "明天天气怎么样",
+          "cat": "abstain",
+          "expect": [],
+          "got": [],
+          "ms": 100.4,
+          "injected": 0
+        },
+        {
+          "q": "推荐一本讲统计学习的书",
+          "cat": "abstain",
+          "expect": [],
+          "got": [],
+          "ms": 78,
+          "injected": 0
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dsh-loom · 记忆模型全图与复盘</title>
+<style>
+  :root{
+    --bg:#0e1116; --panel:#161b22; --panel2:#1c232c; --line:#2a313a;
+    --fg:#e6edf3; --dim:#8b949e; --acc:#58a6ff; --ok:#3fb950; --warn:#d29922; --bad:#f85149;
+    --purple:#bc8cff; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.65 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  .wrap{max-width:1240px;margin:0 auto;padding:26px 20px 80px}
+  header{border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:8px}
+  h1{font-size:23px;margin:0}
+  .sub{color:var(--dim);font-size:13px;margin-top:4px}
+  nav{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 0;margin-bottom:20px;z-index:9;display:flex;gap:14px;flex-wrap:wrap}
+  nav a{color:var(--dim);text-decoration:none;font-size:13px;padding:2px 0;border-bottom:2px solid transparent}
+  nav a:hover{color:var(--fg);border-bottom-color:var(--acc)}
+  h2{font-size:16px;margin:34px 0 12px;font-weight:600;scroll-margin-top:60px}
+  h2::before{content:"";display:inline-block;width:3px;height:15px;background:var(--acc);margin-right:9px;vertical-align:-2px;border-radius:2px}
+  h3{font-size:13.5px;margin:20px 0 8px;color:var(--acc);font-weight:600}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:14px}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{text-align:left;padding:6px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:500;font-size:11.5px;white-space:nowrap}
+  tr:last-child td{border-bottom:none}
+  td.num,th.num{text-align:right;font-family:var(--mono);white-space:nowrap}
+  code{font-family:var(--mono);background:var(--panel2);padding:1px 5px;border-radius:4px;font-size:11.5px}
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)} .dim{color:var(--dim)} .acc{color:var(--acc)}
+  .pill{display:inline-block;font:10.5px var(--mono);padding:1px 7px;border-radius:999px;border:1px solid var(--line);white-space:nowrap}
+  .pill.ok{border-color:#1f6f34;color:var(--ok)} .pill.bad{border-color:#7a2621;color:var(--bad)}
+  .pill.warn{border-color:#6b4e12;color:var(--warn)} .pill.na{border-color:var(--line);color:var(--dim)}
+  .flow{display:grid;gap:8px}
+  .step{display:grid;grid-template-columns:34px 1fr;gap:12px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+  .step b{font:700 12px var(--mono);color:var(--acc)}
+  .step .t{font-size:12.5px}
+  .step .m{color:var(--dim);font-size:11.5px;margin-top:3px;font-family:var(--mono)}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:900px){.grid2{grid-template-columns:1fr}}
+  .kv{display:grid;grid-template-columns:190px 1fr;gap:4px 14px;font-size:12.5px}
+  .kv b{color:var(--dim);font-weight:400;font-family:var(--mono);font-size:11.5px}
+  .note{border-left:3px solid var(--warn);background:#1f1a10;padding:10px 14px;border-radius:0 8px 8px 0;font-size:12.5px;margin:12px 0}
+  .note.ok{border-left-color:var(--ok);background:#0f1a12}
+  .note.bad{border-left-color:var(--bad);background:#1c1214}
+  .foot{margin-top:36px;padding-top:14px;border-top:1px solid var(--line);color:var(--dim);font-size:11.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>dsh-loom · 记忆模型全图与复盘</h1>
+  <div class="sub">v0.2.0 · schema v14 · 39 套件全绿 · 1176 条记忆 / 358 线索 / 71 项目 / 913 边 · 更新至 <b>2026-12-04 晚</b><br>逐项细节 + 有效性判据 + 已证伪清单 + 成本维度（耗时 / token / 上下文）<br><b class="warn">模型改进阶段已结束（2026-12-04）</b>：后续方向是<b>精简</b>——去掉无效部分，平衡速度 / 上下文 / 检索质量</div>
+</header>
+
+<nav>
+  <a href="../FINAL-SUMMARY.md" style="color:var(--ok)">★ 完整总结报告</a>
+  <a href="#model">① 模型全图</a>
+  <a href="#new-cap">①b 今日新增能力</a>
+  <a href="#write">② 写入七步</a>
+  <a href="#schema">③ 存储结构</a>
+  <a href="#retrieve">④ 检索管线</a>
+  <a href="#life">⑤ 生命周期</a>
+  <a href="#inject">⑥ 注入</a>
+  <a href="#params">⑦ 全部参数</a>
+  <a href="#retro">⑧ 复盘：什么有效</a>
+  <a href="#falsified">⑧b 已证伪清单</a>
+  <a href="#scores">⑨ 成绩</a>
+  <a href="#noise">⑩ 噪声与可信度</a>
+  <a href="#simplify">⑪b 精简路线</a>
+  <a href="#next">⑪ 下一步</a>
+</nav>
+
+<!-- ============ 1 模型全图 ============ -->
+<h2 id="model">① 模型全图：一句话与五层</h2>
+<div class="card">
+  <p style="margin:0 0 10px"><b>记忆不是"存一段对话"，而是"存一个经过评分、可被多路召回、会随时间与使用情况改变寿命的条目"。</b></p>
+  <p class="dim" style="margin:0">四层职责：<b class="acc">价值层</b>（这条值不值得记）→ <b class="acc">索引层</b>（怎么被找到）→ <b class="acc">召回层</b>（找到几条、排哪）→ <b class="acc">生命周期层</b>（活多久、怎么复活）。</p>
+</div>
+<div class="card">
+<table>
+  <tr><th>层</th><th>模块</th><th>干什么</th></tr>
+  <tr><td><b>L7 接入</b></td><td>surface/</td><td>hooks：<code>agent/created</code> · <code>agent/pre-step</code> · <code>session/event</code>；7 个工具；11 个命令</td></tr>
+  <tr><td><b>L6 组装</b></td><td>assemble/</td><td>预算阶梯 + 纯函数渲染（绝对日期、禁相对时间）</td></tr>
+  <tr><td><b>L5 检索</b></td><td>retrieve/</td><td>query → fuse(RRF) → expand → rank(评分/门控/MMR) → pick</td></tr>
+  <tr><td><b>L5b 组织</b></td><td>lifecycle/threads.js<br>lifecycle/projects.js<br>lifecycle/derivation.js</td><td><b>线索</b>（一件事的来龙去脉）→ <b>项目</b>（part_of 归属）→ <b>推理链</b>（结论→前提，前提失效传播 stale）</td></tr>
+  <tr><td><b>L4 索引</b></td><td>index/</td><td>dense(vec0) · sparse(学习型词权重) · exact(FTS5 bigram) · entity · chunk(FTS)</td></tr>
+  <tr><td><b>L3 存储</b></td><td>store/</td><td>memory / doc+chunk / entity / edge / memory_event / history / audit</td></tr>
+  <tr><td><b>L2 生命周期</b></td><td>lifecycle/</td><td>write 七步 · segment 切分 · strength 双强度 · decay 回收 · digest 压缩入库 · polarity 矛盾</td></tr>
+  <tr><td><b>L1 嵌入</b></td><td>embed/</td><td>BGE-M3（dml/cpu/off）；缺失自动降级纯词法</td></tr>
+  <tr><td><b>L0 介质</b></td><td>~/.dsh/memory/</td><td>loom.db（单文件 SQLite）+ sessions/*.md（append-only 原文）+ MEMORY.md（索引页）</td></tr>
+</table>
+</div>
+
+
+<div class="card">
+<h3 style="margin-top:0">2026-12-04 新增的三件事（都已上线）</h3>
+<table>
+  <tr><th>能力</th><th>是什么</th><th>工具</th><th>实测</th></tr>
+  <tr><td><b>线索（thread）</b></td><td>把"一件事的来龙去脉"抽成单元：目标 / 起止 / 3-8 个节点 / 结论 / 待办</td><td><code>memory_threads</code></td><td>358 条；"家庭服务器搭建过程"能讲出 11-05 网盘 → 11-07 HAOS → 11-11 监控栈 → 11-24 升级清单</td></tr>
+  <tr><td><b>项目（project）</b></td><td>线索按 <code>part_of</code> 归到项目下，支持全景盘点</td><td><code>memory_projects</code></td><td>71 个项目 / 348 条归属；"我有几摊事"可直接答</td></tr>
+  <tr><td><b>推理链（derived_from）</b></td><td>结论 → 前提的依赖边；前提失效时自动给结论标 stale</td><td>检索结果里的 <code>【需复核】</code></td><td>81 条边；CGNAT → 公网 的真实案例已生效</td></tr>
+</table>
+<div class="note ok" style="margin-top:10px;font-size:12px">
+<b>为什么是"换单元"而不是"建图"</b>：今天测过的四种结构形态（粒度/标签/分组/包装）全部无效；
+唯一稳定有效的是"改单元里装的信息"。所以线索/项目都做成<b>单元</b>，不做图、不加检索通道。
+</div>
+</div>
+
+<!-- ============ 2 写入 ============ -->
+<h2 id="write">② 写入：七步 + 两道闸门</h2>
+<div class="card">
+<div class="flow">
+  <div class="step"><b>0</b><div><div class="t"><b>增量捕获</b>（增备语义）：从 <code>session_cursor.last_capture_n</code> 往后取，不足 4 轮跳过</div>
+    <div class="m">K.CAPTURE_MIN_TURNS=4 · 未配 provider/model 时静默跳过（不猜路由）</div></div></div>
+  <div class="step"><b>1</b><div><div class="t"><b>归一化</b>：NFC、空白折叠、按 code point 截断（不切半个 emoji）</div>
+    <div class="m">MAX_TITLE=120 · MAX_TEXT=8192</div></div></div>
+  <div class="step"><b>2</b><div><div class="t"><b>敏感拒写</b>：密钥/凭证/私钥/身份证/卡号（Luhn）在评分之前拦掉</div>
+    <div class="m">返回可读理由 + 审计流水</div></div></div>
+  <div class="step"><b>3</b><div><div class="t"><b>价值评分</b>：agent 显式分优先，否则启发式；<b class="bad">&lt;0.35 直接丢弃</b></div>
+    <div class="m">SCORE_BASE=0.33 + 命令/路径/结论词/类别先验/长度（按 code point 计中文密度）</div></div></div>
+  <div class="step"><b>4</b><div><div class="t"><b>幂等</b>：hash = f(kind,category,title,text)，唯一索引；命中已删/过期则<b>复活</b></div>
+    <div class="m">uq_memory_hash</div></div></div>
+  <div class="step"><b>5</b><div><div class="t"><b>相似探针</b>：写入前用检索管线取 top-3 相似</div>
+    <div class="m">PROBE_LIMIT=3；probe 失败不阻断写入</div></div></div>
+  <div class="step"><b>6</b><div><div class="t"><b>分类决策</b>：冲突→supersede · ≥0.95 近重复→merge · 同标题异文→supersede · ≥0.88→create+related</div>
+    <div class="m">MERGE_S=0.88 · NEAR_DUP_S=0.95 · RELATED_S=0.80 · MERGE_BOOST=0.05</div></div></div>
+  <div class="step"><b>7</b><div><div class="t"><b>落库</b>：单事务写 memory + edge + history + 实体关联 + 事件（encode）</div>
+    <div class="m">随后异步：编码 dense/sparse、L0 文件追加、行锚定 chunk、索引页重渲染</div></div></div>
+</div>
+<div class="note ok"><b>非破坏性（机制 C）</b>：冲突不覆盖。写新行 + 旧行标 <code>status=superseded / valid_to / superseded_by</code>，正文一个字都不改，另写 <code>supersedes</code> 边。依据：Mem0 2026 把 UPDATE/DELETE 反转为 ADD-only。</div>
+</div>
+
+<h3>写入的三种入口</h3>
+<div class="card">
+<table>
+  <tr><th>入口</th><th>谁给内容</th><th>成本</th></tr>
+  <tr><td><code>memory_remember</code></td><td>agent 自己总结</td><td>0 次模型调用（除非触发捕获）</td></tr>
+  <tr><td>增量捕获</td><td>模型从"上次到现在"的对话抽 observation</td><td>每次 ≥4 轮 1 次调用</td></tr>
+  <tr><td>压缩摘要</td><td>宿主 compaction 的 summary（digest）</td><td>0 次（复用宿主产出）</td></tr>
+</table>
+</div>
+
+<!-- ============ 3 schema ============ -->
+<h2 id="schema">③ 存储结构（schema v12，12 次迁移）</h2>
+<div class="card">
+<table>
+  <tr><th>表/索引</th><th>用途</th><th>关键设计</th></tr>
+  <tr><td><code>memory</code></td><td>记忆主表</td><td>hash 唯一索引；<b>status ⇔ valid_to 的表级 CHECK</b>；stage 与 status 分离</td></tr>
+  <tr><td><code>memory_fts</code></td><td>FTS5 全量索引</td><td>contentless + contentless_delete=1；<b>rowid == memory.rowid</b>（丢了就静默搜不到）</td></tr>
+  <tr><td><code>memory_vec</code></td><td>sqlite-vec 1024 维</td><td>vec0；L2 距离门槛 0.9（≈cos 0.6）</td></tr>
+  <tr><td><code>sparse_term</code></td><td>BGE-M3 学习型词权重</td><td>倒排；绝对下限 + 相对比例两层</td></tr>
+  <tr><td><code>edge</code></td><td>记忆间关系</td><td>related / refines / contradicts / part_of / <b>supersedes</b></td></tr>
+  <tr><td><code>memory_event</code></td><td>双强度事件日志</td><td>encode / retrieve_ok / corrected / revive / superseded —— S/R 全部由它投影，不落可变字段</td></tr>
+  <tr><td><code>doc</code> + <code>chunk</code></td><td>文件层（唯一真相）</td><td>append-only；chunk 存 <b>start_line/end_line</b>（行锚定）</td></tr>
+  <tr><td><code>chunk_fts</code> / <code>chunk_vec</code></td><td>原文块索引</td><td>独立于 memory 索引（身份不同：chunk 用整型 rowid）</td></tr>
+  <tr><td><code>entity</code> + <code>memory_entity</code></td><td>实体层</td><td>name_norm 归一；memory_count 用于稀有度抑制</td></tr>
+  <tr><td><code>session_cursor</code></td><td>增量游标</td><td>每个会话"已消费到第几条"</td></tr>
+  <tr><td><code>memory_history</code> / <code>audit</code> / <code>meta</code> / <code>cue</code></td><td>历史 / 审计 / 元信息 / 预期查询（v12 备用）</td><td>—</td></tr>
+</table>
+<div class="dim" style="margin-top:8px;font-size:11.5px">迁移历史：001_init → 002_sparse → 003_vec → 004_observation → 005_score → 006_files → 007_chunk_summary → 008_entity → 009_chunk_index → 010_strength → 011_stage → 012_cue</div>
+</div>
+
+<h2 id="files">③b 文件层：append-only + 行锚定</h2>
+<div class="card">
+<div class="kv">
+  <b>目录</b><span><code>~/.dsh/memory/sessions/&lt;日期&gt;-&lt;sid8&gt;[-n].md</code> · <code>MEMORY.md</code>（索引页，派生）</span>
+  <b>切分规则</b><span>按<b>用户发言</b>分节（一问一答=一节）· 单节 ≤12 轮 · 单文件 ≤60 节 / ≤1500 行 · 超限滚动到 <code>-2/-3</code>（<b>不搬老内容</b>，搬走行号就失效）</span>
+  <b>块头</b><span><code>[YYYY-MM-DD]</code> 绝对日期 —— 时序题的唯一时间锚点</span>
+  <b>索引页</b><span><code>MEMORY.md</code> ≤200 行 / 25KB，<b>整体重写</b>（派生）；绝不写进正文文件头（那会让行号全移）</span>
+  <b>陈旧检测</b><span>用 <code>content_hash</code>，<b>不用 mtime</b>（复制/恢复会让时间戳乱序）</span>
+</div>
+</div>
+
+<!-- ============ 4 检索 ============ -->
+<h2 id="retrieve">④ 检索：一次查询的完整路径</h2>
+<div class="card">
+<div class="flow">
+  <div class="step"><b>1</b><div><div class="t"><b>查询构建</b>：抽标识符 + 关键词，<b class="bad">过滤英文停用词</b>，中文预切 bigram</div>
+    <div class="m">停用词缺失时 FTS 对每个问题返回同一批高频行（实测 R@5 0.031）</div></div></div>
+  <div class="step"><b>2</b><div><div class="t"><b>四通道并行召回</b>：exact(FTS5) / dense(vec0) / sparse(学习型词权重) / entity(实体锚定)</div>
+    <div class="m">OVERSAMPLE: dense 150 · sparse 50 · exact 10 · entity 30（取到的上限）</div></div></div>
+  <div class="step"><b>3</b><div><div class="t"><b>门槛</b>：dense L2 ≤0.9；sparse <b>绝对 ≥0.35 且 ≥最高分×0.3</b></div>
+    <div class="m">只留相对比例时，一组接近的噪声分会整批放行（误注入 1/8 → 6/8）</div></div></div>
+  <div class="step"><b>4</b><div><div class="t"><b>RRF 融合</b>：score = Σ w/(k+rank)，k=10，w = exact 1.2 / dense 1.0 / sparse 1.0</div>
+    <div class="m">entity 通道只取前 3 条（给满 30 条会拖累多跳 2.7）</div></div></div>
+  <div class="step"><b>5</b><div><div class="t"><b>边扩展</b>：1-hop（refines / contradicts），衰减 0.5，上限 5</div>
+    <div class="m">HOP_MAX=5 · HOP_DECAY=0.5</div></div></div>
+  <div class="step"><b>6</b><div><div class="t"><b>打分</b>：base + 0.10×score + 0.10×recency；<b>archived 直接排除</b></div>
+    <div class="m">A_IMP=0.10 · B_REC=0.10（k=10 后重新标定；k=60 时用 0.02）</div></div></div>
+  <div class="step"><b>7</b><div><div class="t"><b>门控 admit</b>：强命中放行；否则 top1 ≥0.012 <b>且</b>（候选&lt;4 或 top1 ≥1.25×中位数）</div>
+    <div class="m">THETA=0.012 · THETA_REL=1.25 · THETA_MIN_N=4 —— 专治"全都擦边"</div></div></div>
+  <div class="step"><b>8</b><div><div class="t"><b>MMR 去重</b>：标题 3-gram Jaccard &gt;0.85 视为重复，λ=0.7</div>
+    <div class="m">实测这步反而提升召回 3pp（把挤在 top-5 的近似条目换成不同证据）</div></div></div>
+  <div class="step"><b>9</b><div><div class="t"><b>原文块通道</b>：chunk 命中<b>不进 RRF</b>（rank 只认 memory 行），单独取出</div>
+    <div class="m">CHUNK_OVERSAMPLE=20</div></div></div>
+</div>
+</div>
+
+<!-- ============ 5 生命周期 ============ -->
+<h2 id="life">⑤ 生命周期：双强度（S / R）</h2>
+<div class="card">
+<div class="grid2">
+  <div>
+    <h3 style="margin-top:0">公式</h3>
+    <div class="kv">
+      <b>S（存储强度）</b><span>1 − Π(1−w)　只增不减<br>w: encode 0.35 / corrected 0.25 / revive 0.20 / superseded 0.10 / retrieve_ok 0.06</span>
+      <b>R（提取强度）</b><span>Σ(Δ天)<sup>−0.5</sup> 归一化　幂律衰减<br>d=0.5（ACT-R / Anderson&amp;Schooler）</span>
+      <b>状态机</b><span>active（R≥0.12）→ dormant（R 低但 S≥0.35）→ archived<br><b>没有"到期即删除"</b></span>
+      <b>硬删除</b><span>只由隐私 / 用户要求 / 明确矛盾触发</span>
+    </div>
+  </div>
+  <div>
+    <h3 style="margin-top:0">与旧模型的差别</h3>
+    <table>
+      <tr><th></th><th>旧</th><th>新</th></tr>
+      <tr><td>遗忘</td><td>τ 到期 → 清</td><td>R 低 → dormant（可检索、可复活）</td></tr>
+      <tr><td>老而强的记忆</td><td>与垃圾同刻回收</td><td>S 高 → 休眠，命中即复活</td></tr>
+      <tr><td>回收后</td><td>彻底消失</td><td>节省效应：再观察一次低成本恢复</td></tr>
+    </table>
+    <div class="dim" style="font-size:11.5px;margin-top:8px">认知依据：New Theory of Disuse（存储强度只增不减，遗忘是提取失败）。</div>
+  </div>
+</div>
+<div class="note" style="margin-top:14px"><b>stage 与 status 是两件事</b>：<code>status</code> 讲"这条还作不作数"（active/superseded/expired/deleted），<code>stage</code> 讲"这条提不提取得出来"（active/dormant/archived）。不复用 status 是因为它的 CHECK 枚举改不了，且语义本就不同。</div>
+</div>
+
+<!-- ============ 6 注入 ============ -->
+<h2 id="inject">⑥ 注入：按预算渲染两段</h2>
+<div class="card">
+<table>
+  <tr><th>段</th><th>内容</th><th>约束</th></tr>
+  <tr><td><b>【记忆】</b></td><td>L1（常驻，pinned/user 类）+ L2（检索命中，top-k）</td><td>L1 ≤8 条 · L2 ≤3 条 · 阶梯降级 3→2→1、full→summary→title</td></tr>
+  <tr><td><b>【相关原文】</b></td><td><b>会话扩展</b>：命中块 → 回取整个文件</td><td>≤2 个会话 · 每会话 ≤4000 字符</td></tr>
+</table>
+<div class="kv" style="margin-top:12px">
+  <b>绝对日期</b><span>每条带 <code>(YYYY-MM-DD)</code>；<b>禁止相对时间</b>（"最近/上次"会破坏 KV 缓存前缀）</span>
+  <b>失效标记</b><span>历史模式下旧版本显示 <code>（已于 YYYY-MM-DD 失效）</code></span>
+  <b>会话扩展的依据</b><span>LoCoMo 非对抗 0.4959→0.5680（+7.2）· LME S 档 28.0%→65.3%（+37）. <b>单元边界本身有语义</b>：同样 4.4k token，会话边界比 1024 固定窗口高 3.2 分</span>
+</div>
+</div>
+
+<!-- ============ 7 参数 ============ -->
+<h2 id="params">⑦ 全部参数（代码里的真实值）</h2>
+<div class="card">
+<div class="grid2">
+<div>
+<h3 style="margin-top:0">检索</h3>
+<div class="kv">
+  <b>RRF_K</b><span>10</span>
+  <b>W</b><span>dense 1.0 · sparse 1.0 · exact 1.2</span>
+  <b>OVERSAMPLE</b><span>dense 150 · sparse 50 · exact 10 · entity 30</span>
+  <b>VEC_MAX_DISTANCE</b><span>0.9</span>
+  <b>SPARSE_ABS_FLOOR / RATIO</b><span>0.35 / 0.3</span>
+  <b>ENTITY_MAX_HITS</b><span>3</span>
+  <b>HOP2_DECAY</b><span>0（二跳默认关）</span>
+  <b>HOP_MAX / DECAY</b><span>5 / 0.5</span>
+  <b>THETA / THETA_REL / MIN_N</b><span>0.012 / 1.25 / 4</span>
+  <b>MMR_LAMBDA / DUP</b><span>0.7 / 0.85</span>
+  <b>A_IMP / B_REC</b><span>0.10 / 0.10</span>
+</div>
+</div>
+<div>
+<h3 style="margin-top:0">写入 / 生命周期 / 注入</h3>
+<div class="kv">
+  <b>SCORE_THRESHOLD</b><span>0.35</span>
+  <b>SCORE_BASE / HIT_GAIN</b><span>0.33 / 0.02</span>
+  <b>MERGE_S / NEAR_DUP_S</b><span>0.88 / 0.95</span>
+  <b>MERGE_BOOST / RELATED_S</b><span>0.05 / 0.80</span>
+  <b>TAU</b><span>user 365 · lesson 180 · fact 90 · topic 14 · digest 30</span>
+  <b>τ_eff</b><span>τ × (0.6 + 1.4×score) × 冷热(1|3)</span>
+  <b>CAPTURE_MIN_TURNS</b><span>4</span>
+  <b>SESSION_WRITE_CAP</b><span>20</span>
+  <b>MAX_TITLE / MAX_TEXT</b><span>120 / 8192</span>
+  <b>SESSION_EXPAND</b><span>true · INJECT_SESSION_MAX 2 · INJECT_SESSION_CHARS 4000</span>
+  <b>INJECT_BLOCK</b><span>MAX 2 · CHARS 900（扩展关闭时）</span>
+  <b>S_WEIGHTS</b><span>encode .35 · corrected .25 · revive .20 · superseded .10 · retrieve_ok .06</span>
+  <b>DECAY_D / 阈值</b><span>0.5 · R≥0.12 active · S≥0.35 dormant</span>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ============ 8 复盘 ============ -->
+<h2 id="retro">⑧ 复盘：什么有效、什么无效</h2>
+<div class="card">
+<p class="dim" style="margin:0 0 10px;font-size:12.5px">可信度列：<span class="pill ok">强</span> = 全量/大样本 + 同条件对照 &nbsp; <span class="pill warn">中</span> = 中等样本或多会话 &nbsp; <span class="pill na">弱</span> = 小样本、已被后续推翻</p>
+<table>
+  <tr><th>#</th><th>改动</th><th>做法</th><th class="num">效果</th><th>可信度</th><th>结论</th></tr>
+  <tr><td>1</td><td><b>会话扩展</b></td><td>命中块 → 回取整段会话</td><td class="num ok">LoCoMo 非对抗 +7.2<br>LME S 档 +37</td><td><span class="pill ok">强</span></td><td class="ok">唯一在两个基准上同时大幅有效的改动</td></tr>
+  <tr><td>2</td><td><b>块 + 事实双单元</b></td><td>块负责覆盖、事实负责精度</td><td class="num ok">非对抗 +4.7</td><td><span class="pill ok">强</span></td><td class="ok">有效，已被会话扩展部分吸收</td></tr>
+  <tr><td>3</td><td>observation 厚抽取</td><td>154 字/条、带绝对日期</td><td class="num ok">非对抗 +14.9</td><td><span class="pill ok">强</span></td><td class="ok">有效（相对对话轮基线）</td></tr>
+  <tr><td>4</td><td>软拒答政策</td><td>"整条话题都没提到才拒答"</td><td class="num ok">F1 +4.25</td><td><span class="pill ok">强</span></td><td class="ok">有效（口径变了，非记忆变好）</td></tr>
+  <tr><td>5</td><td>FTS 去停用词</td><td>查询串过滤 what/is/did</td><td class="num">召回 +3~5，F1 +0.3~1.3</td><td><span class="pill ok">强</span></td><td class="warn">修的是真 bug，但 F1 几乎不动</td></tr>
+  <tr><td>6</td><td>非破坏性版本</td><td>冲突不覆盖，写 supersedes 边</td><td class="num">测不出</td><td><span class="pill warn">中</span></td><td class="warn">正确性修复；官方 KU 口径区分不了"覆盖/两者都留"</td></tr>
+  <tr><td>7</td><td>双强度生命周期</td><td>S/R 分离 + 事件日志投影</td><td class="num">测不出</td><td><span class="pill warn">中</span></td><td class="warn">正确性修复；benchmark 不测"三个月后"</td></tr>
+  <tr><td>8</td><td>块大小 256/1024</td><td>换块长度</td><td class="num bad">掉分</td><td><span class="pill ok">强</span></td><td class="bad">512 最优，两侧都差</td></tr>
+  <tr><td>9</td><td>块头加主题行</td><td>块首加一句抽取式主题</td><td class="num bad">−2~3</td><td><span class="pill warn">中</span></td><td class="bad">稀释了块向量</td></tr>
+  <tr><td>10</td><td>块间重叠 1/2 轮</td><td>尾部带到下一块</td><td class="num">0 / −1.2</td><td><span class="pill warn">中</span></td><td class="bad">1 轮中性，2 轮变差</td></tr>
+  <tr><td>11</td><td>语义切块</td><td>相邻轮相似度低于阈值就切</td><td class="num">−0.5 / −2.8</td><td><span class="pill warn">中</span></td><td class="bad">没赢固定长度（与 SeCom 相反）</td></tr>
+  <tr><td>12</td><td>RRF k 60→10</td><td>提高头部权重</td><td class="num bad">单会话 +4.24 / 全量 −0.87</td><td><span class="pill ok">强</span></td><td class="bad">未复现，保留仅因召回更高</td></tr>
+  <tr><td>13</td><td>注入条数 5/10/20</td><td>加 top-k</td><td class="num bad">0.4409/0.4144/0.4127</td><td><span class="pill ok">强</span></td><td class="bad">5 最优，召回涨 F1 跌</td></tr>
+  <tr><td>14</td><td>交叉编码器重排</td><td>20→5 重排</td><td class="num">+0.77，220ms</td><td><span class="pill warn">中</span></td><td class="bad">性价比不够，不默认开</td></tr>
+  <tr><td>15</td><td>注入格式（JSON/CoN/顺序）</td><td>换摆法</td><td class="num">±0.6</td><td><span class="pill ok">强</span></td><td class="bad">全在噪声内，无空间</td></tr>
+  <tr><td>16</td><td>实体通道 + 2-hop</td><td>实体锚定，二跳扩展</td><td class="num bad">−2.7 / 0</td><td><span class="pill warn">中</span></td><td class="bad">人名实体无区分度；已限流到 3 条</td></tr>
+  <tr><td>17</td><td>证据引导二轮扩展</td><td>抽稀有词再检索</td><td class="num">0（三版）</td><td><span class="pill warn">中</span></td><td class="bad">需模型 evidence evaluator 才有戏</td></tr>
+  <tr><td>18</td><td>写入时预期查询</td><td>自举"未来会怎么问"</td><td class="num bad">命中 −3.7</td><td><span class="pill warn">中</span></td><td class="bad">从内容自举只得到副本，需真实查询日志</td></tr>
+  <tr><td>19</td><td>user profile 整块注入</td><td>聚合属性后整段塞入</td><td class="num">0（5 票多数）</td><td><span class="pill na">弱</span></td><td class="bad">无效果；单票读数曾误判为 ±17</td></tr>
+  <tr><td>20</td><td>更强 reader（pro）</td><td>换 deepseek-v4-pro</td><td class="num bad">−8</td><td><span class="pill warn">中</span></td><td class="bad">拒答率 74%，更严格照做指令反而掉分</td></tr>
+  <tr><td>21</td><td><b>跨轮聚合</b>（已上线）</td><td>抽取时把同主题多轮合成一条，引用全部 dia</td><td class="num ok">多来源 1.6%→66%<br>非对抗 +6.1</td><td><span class="pill ok">强</span></td><td class="ok">今日唯一真实收益</td></tr>
+  <tr><td>22</td><td>槽位 rollup</td><td>把观察到压成(主体,槽位)时间线摘要</td><td class="num bad">压缩 0.04×<br>recall 0.045</td><td><span class="pill ok">强</span></td><td class="bad">压过头，违反预注册判据（≤0.8×）</td></tr>
+  <tr><td>23</td><td>slot 当索引键</td><td>观察打主题标签，正文不变，按标签加权</td><td class="num">+1.0</td><td><span class="pill warn">中</span></td><td class="warn">噪声内；且标注退化（56% 挤一个桶）</td></tr>
+  <tr><td>24</td><td>主题聚类分组</td><td>k-means(k=8) 质心加权 / 同簇共现</td><td class="num">+1.2（两会话）</td><td><span class="pill ok">强</span></td><td class="bad">conv-26 +1.5 复现不到 conv-30（0）</td></tr>
+  <tr><td>25</td><td>上下文前缀</td><td>块前加 LLM 生成的 stage context（含等长安慰剂臂）</td><td class="num bad">0.804→0.598</td><td><span class="pill ok">强</span></td><td class="bad">A2−A3=+27.6 说明信号真实，但任何注入格式都输给不加</td></tr>
+  <tr><td>26</td><td>跨会话聚合</td><td>相似度 ≥0.85 的跨会话观察合并</td><td class="num">−0.5（0.93×）</td><td><span class="pill warn">中</span></td><td class="bad">只找得到"重复"，找不到"互补"</td></tr>
+  <tr><td>27</td><td>KU 严格口径</td><td>只认最新值（防"旧值也算对"）</td><td class="num">严格≈官方<br>79.2 vs 79.2</td><td><span class="pill ok">强</span></td><td class="warn">失败不是"覆盖旧值"，机制 C 不是瓶颈</td></tr>
+  <tr><td>28</td><td>KU 时间偏置</td><td>会话越新加分（λ 扫描）</td><td class="num">±1.4</td><td><span class="pill warn">中</span></td><td class="bad">噪声内</td></tr>
+  <tr><td>29</td><td>KU 加大预算</td><td>K 8→16、预算 12k→20k</td><td class="num bad">−19.5</td><td><span class="pill ok">强</span></td><td class="bad">"多给上下文"在 KU 上也是负的</td></tr>
+  <tr><td>30</td><td>KU 条件化最新会话</td><td>问题含时间词时强制补最后一个会话</td><td class="num">KU +4.1 / 混题 −2.5</td><td><span class="pill warn">中</span></td><td class="bad">机制对、触发条件太粗，误伤时间推理类</td></tr>
+  <tr><td>31</td><td><b>线索 / 项目 / 推理链</b></td><td>thread 单元 + part_of 归属 + derived_from 失效传播</td><td class="num ok">功能测评 12/12</td><td><span class="pill warn">中</span></td><td class="ok">新能力，不在 LoCoMo 计分范围</td></tr>
+  <tr><td>32</td><td>实体消解（A）</td><td>别名归并 + 按实体选会话</td><td class="num bad">等上下文 −1.4</td><td><span class="pill ok">强</span></td><td class="bad">LoCoMo 只有 2 个实体、几乎每个会话都提到 → 零区分度</td></tr>
+  <tr><td>33</td><td>窗口化回取</td><td>命中块 → 前后 ±2 块窗口</td><td class="num bad">0.3300（覆盖却最高 0.8492）</td><td><span class="pill ok">强</span></td><td class="bad">碎片化伤害第 4 次复现：覆盖↑ 分数↓</td></tr>
+  <tr><td>34</td><td><b>会话数 2→4</b>（已上线）</td><td>INJECT_SESSION_MAX 2→4</td><td class="num ok">0.4291→0.4745</td><td><span class="pill ok">强</span></td><td class="ok">6 会话只多 0.4pp，4 是拐点</td></tr>
+  <tr><td>35</td><td>状态 rollup（B）</td><td>(实体,属性) 判 repeats/changes/ends 后改写</td><td class="num bad">净 −4.1</td><td><span class="pill warn">中</span></td><td class="warn">多跳 +6.1 / 开放域 +3.6，但时序 −10.4 / 单跳 −6.8；只有 18% 槽位是多值</td></tr>
+  <tr><td>36</td><td>两段式窗口/预算</td><td>三等分预算 vs 顺序消耗</td><td class="num">0.4405 vs 0.4837</td><td><span class="pill warn">中</span></td><td class="warn">产品本来就是顺序消耗——那个差异是实验脚本写法</td></tr>
+</table>
+</div>
+
+<div class="note ok" style="margin-top:4px">
+<b>四条可复用的判断</b><br>
+1. <b>上限在写入侧</b>：读时调优（格式/k/重排/图）全部 ≤1 分或负；改"存什么、以什么边界存"才是有效杠杆。<br>
+2. <b>召回不是目标</b>：五轮实验里召回涨 3~9pp 时 F1 只动 0.3~1.3；唯一大幅提分的是换单元。<br>
+3. <b>密度不是旋钮</b>：官方 9.3 条/会话是 max_tokens=500 截断的产物；起作用的是每条承载多少信息（51 字 vs 154 字 → +17.9）。<br>
+4. <b>单元边界本身有语义</b>：同样 token，会话边界 &gt; 1024 固定窗口 &gt; 512 任意切分。
+</div>
+
+<!-- ============ 9 成绩 ============ -->
+
+<h2 id="falsified">⑧b 已被反复证伪的清单（不要再做）</h2>
+<div class="card">
+<p class="dim" style="margin:0 0 12px;font-size:12.5px">这张表是花了最多代价换来的东西。<b>每一条都有同条件对照，且分别在不同会话/基准上失败过。</b></p>
+
+<h3 style="margin-top:0">检索层</h3>
+<table>
+  <tr><th>做法</th><th class="num">效果</th><th>失败原因</th></tr>
+  <tr><td>实体锚定通道</td><td class="num bad">−2.7 / 0</td><td>人名实体无区分度；给满 30 条时 RRF 只认排名，噪声摊到每个位</td></tr>
+  <tr><td>实体二跳（2-hop）</td><td class="num">0</td><td>在无区分度的实体上加跳只是加噪</td></tr>
+  <tr><td>证据引导的二轮扩展</td><td class="num bad">0（三版）</td><td>种子靠排名选，分不清"相关"与"含答案"；需模型级 evidence evaluator</td></tr>
+  <tr><td>加大 top-k</td><td class="num bad">5→10→20 递减</td><td>碎片变多；召回涨 F1 跌（五次复现）</td></tr>
+  <tr><td>交叉编码器重排</td><td class="num">+0.77 / 220ms</td><td>recall 完全不变，不值得</td></tr>
+</table>
+
+<h3>注入层</h3>
+<table>
+  <tr><th>做法</th><th class="num">效果</th><th>失败原因</th></tr>
+  <tr><td>注入格式：JSON / Chain-of-Note / 顺序</td><td class="num">±0.6</td><td>全在噪声内；顺序不是变量，"有没有可用的先行框架"才是</td></tr>
+  <tr><td>上下文前缀（Contextual Retrieval）</td><td class="num bad">−20.6</td><td>对话块已自足，再叠一段"这段讲什么"是同一件事说两遍，稀释向量</td></tr>
+  <tr><td>加大会话预算</td><td class="num bad">−19.5（KU）</td><td>更多内容 → 更多干扰；与 LoCoMo 上一致</td></tr>
+</table>
+
+<h3>结构层（四种形态全试过）</h3>
+<table>
+  <tr><th>形态</th><th class="num">效果</th><th>结论</th></tr>
+  <tr><td>粒度：槽位 rollup（0.04×）</td><td class="num bad">recall 0.045</td><td>压到题量以下就崩</td></tr>
+  <tr><td>标签：slot 索引键</td><td class="num">+1.0</td><td>噪声；标注退化</td></tr>
+  <tr><td>分组：主题聚类</td><td class="num">+1.2</td><td>两会话不一致，噪声</td></tr>
+  <tr><td>包装：上下文前缀</td><td class="num bad">−20.6</td><td>见上</td></tr>
+</table>
+
+<h3>时间层</h3>
+<table>
+  <tr><th>做法</th><th class="num">效果</th><th>结论</th></tr>
+  <tr><td>笼统的新旧偏置</td><td class="num">±1.4</td><td>噪声</td></tr>
+  <tr><td>条件化补最新会话</td><td class="num">KU +4.1 / 混题 −2.5</td><td>机制对，触发条件太粗</td></tr>
+  <tr><td>cross-session 相似度合并</td><td class="num">−0.5</td><td>只能找到重复，找不到互补</td></tr>
+</table>
+
+<h3>实体与状态层（2026-12-04 新增）</h3>
+<table>
+  <tr><th>做法</th><th class="num">效果</th><th>结论</th></tr>
+  <tr><td>实体消解 + 按实体选会话</td><td class="num bad">等上下文 −1.4</td><td>实体零区分度（LoCoMo 只有 2 个人名）</td></tr>
+  <tr><td>窗口化回取（±2 块）</td><td class="num bad">0.3300</td><td>覆盖最高 0.8492 却分数最低 —— 碎片化</td></tr>
+  <tr><td>状态 rollup 替代原文</td><td class="num bad">净 −4.1</td><td>多跳/开放域涨，时序/单跳跌；72% 槽位是单值无压缩价值</td></tr>
+</table>
+
+<div class="note bad" style="margin-top:14px">
+<b>唯一活下来的三类改动</b><br>
+① <b>改单元里的信息</b>：observation（句内展开）+14.9、跨轮聚合（跨轮合并）+6.1<br>
+② <b>改单元边界</b>：会话扩展 +7.2（LoCoMo）/ +37（LME S 档）<br>
+③ <b>改答题政策</b>：软拒答 +4.25<br>
+<br>
+其余所有"加通道 / 加格式 / 加结构 / 加预算 / 加时间偏置"的尝试，全部无效或有害。
+</div>
+</div>
+
+<h2 id="scores">⑨ 成绩（同 reader，跨条件不可比）</h2>
+<div class="grid2">
+<div class="card">
+
+<h3>功能测评（真实库，2026-12-04）</h3>
+<div class="card" style="margin-bottom:14px">
+<table>
+  <tr><th>能力</th><th class="num">结果</th><th>说明</th></tr>
+  <tr><td>单条事实（memory_search）</td><td class="num ok">4/4</td><td>路由器 IP、公网 IP、sqlite-vec 坑、LoCoMo 分数</td></tr>
+  <tr><td>知识更新（覆盖）</td><td class="num ok">2/2</td><td>DDNS 已上线、旧结论被取代</td></tr>
+  <tr><td>过程线索（memory_threads）</td><td class="num ok">3/3</td><td>能讲出"家庭服务器搭建过程"的完整时间线</td></tr>
+  <tr><td>项目全景（memory_projects）</td><td class="num ok">2/2</td><td>"我有几摊事""哪些没做完"</td></tr>
+  <tr><td>推理链（stale 标记）</td><td class="num ok">1/1</td><td>前提失效的结论带【需复核】</td></tr>
+  <tr><td><b>合计</b></td><td class="num ok"><b>12/12</b></td><td>11 条第 1 名命中，1 条第 4 名</td></tr>
+</table>
+<div class="dim" style="font-size:11.5px;margin-top:8px">局限：12 条太少、用例自写（偏乐观）、只测命中不测回答质量、无对照基线。</div>
+</div>
+
+<h3>与天花板的差距（逐题实测，146 题）</h3>
+<div class="card" style="margin-bottom:14px">
+<table>
+  <tr><th>差距来源</th><th class="num">题数</th><th class="num">占比</th><th>含义</th></tr>
+  <tr><td>① 选错：证据没进上下文</td><td class="num">26</td><td class="num">18%</td><td>检索覆盖</td></tr>
+  <tr><td>② <b>读错</b>：进了但没读出来</td><td class="num">52</td><td class="num">36%</td><td>上下文冗余度不够</td></tr>
+  <tr><td>③ <b>需推导</b>：答案不在原文</td><td class="num">68</td><td class="num">47%</td><td>要算 / 要合成</td></tr>
+</table>
+<div class="note" style="margin-top:10px;font-size:12px">
+<b>按题量加权的差距贡献（重要修正）</b><br>
+单跳 <b>43%</b>（1.69pp）· 多跳 <b>41%</b>（1.63pp）· 时序 16%（0.63pp）· 开放域 0%<br>
+<b>单跳与多跳几乎同等重要</b>，只盯多跳会做错优先级。
+</div>
+</div>
+
+<h3 style="margin-top:0">LoCoMo 全量 1986 题</h3>
+<table>
+  <tr><th>臂</th><th class="num">F1</th><th class="num">非对抗</th></tr>
+  <tr><td>full-context（24.5k tok）</td><td class="num">0.5800</td><td class="num">0.6074</td></tr>
+  <tr><td><b>会话扩展（4.5k tok）</b></td><td class="num">0.6143</td><td class="num"><b>0.5680</b></td></tr>
+  <tr><td>跨轮聚合 + 会话扩展（产品当前）</td><td class="num">—</td><td class="num">≈0.60（conv-26 口径 0.5213）</td></tr>
+  <tr><td>双单元 3块+5事实</td><td class="num">0.5682</td><td class="num">0.4959</td></tr>
+  <tr><td>observation</td><td class="num">0.5571</td><td class="num">0.4488</td></tr>
+  <tr><td>对话轮 + 软拒答</td><td class="num">0.4218</td><td class="num">0.3705</td></tr>
+  <tr><td>对话轮 + 严格拒答</td><td class="num">0.3793</td><td class="num">0.3098</td></tr>
+</table>
+<div class="dim" style="font-size:11.5px;margin-top:8px">会话扩展总分高于 full-context 是"拒答即得分"抬起来的（对抗 0.776 vs 0.484），对外只说非对抗。</div>
+</div>
+<div class="card">
+<h3 style="margin-top:0">LongMemEval</h3>
+<table>
+  <tr><th>档 / 题型</th><th class="num">正确率</th></tr>
+  <tr><td>oracle overall（500 题）</td><td class="num">76.8%</td></tr>
+  <tr><td>oracle · knowledge-update</td><td class="num">87.5%</td></tr>
+  <tr><td>S 档 · KU（72 题，严格口径）</td><td class="num">79.2%（= 官方口径）</td></tr>
+  <tr><td>full-context · KU（72 题）</td><td class="num">94.4%</td></tr>
+  <tr><td>oracle · abstention</td><td class="num">70.0%</td></tr>
+  <tr><td>oracle · preference</td><td class="num bad">36.7%</td></tr>
+  <tr><td>S 档 full-context（118 题）</td><td class="num">78.8%</td></tr>
+  <tr><td><b>S 档 会话扩展</b></td><td class="num"><b>65.3%</b></td></tr>
+  <tr><td>S 档 块 K=5</td><td class="num bad">28.0%</td></tr>
+  <tr><td>LoCoMo 检索 recall@5（三通道）</td><td class="num">0.543</td></tr>
+  <tr><td>LoCoMo 检索 recall@10</td><td class="num">0.645</td></tr>
+  <tr><td>LoCoMo MRR</td><td class="num">0.391</td></tr>
+</table>
+<div class="dim" style="font-size:11.5px;margin-top:8px">S 档差距 13.5pp（5 票多数判分），超出噪声，成立。</div>
+</div>
+</div>
+
+<!-- ============ 10 噪声 ============ -->
+<h2 id="noise">⑩ 噪声与可信度纪律</h2>
+<div class="card">
+<div class="grid2">
+<div>
+<h3 style="margin-top:0">样本量 → 能分辨的最小差异</h3>
+<div class="kv">
+  <b>6 题</b><span>~40pp</span>
+  <b>30 题</b><span>~18pp</span>
+  <b>118 题</b><span>~14pp</span>
+  <b>1986 题</b><span>~2pp</span>
+</div>
+<div class="note bad" style="margin-top:10px;font-size:12px">
+同一份预测判三次：<b>53.3 / 63.3 / 60.0</b>（n=30）。<br>
+判分器自身噪声就有 ±10pp —— 现已默认 5 票多数。
+</div>
+</div>
+<div>
+<h3 style="margin-top:0">被修正过的结论</h3>
+<table>
+  <tr><th>实验</th><th>原结论</th><th>修正</th></tr>
+  <tr><td>画像 6 题</td><td class="ok">+16.7</td><td class="bad">噪声，撤回</td></tr>
+  <tr><td>画像 30 题</td><td class="bad">−13.3</td><td>无差异</td></tr>
+  <tr><td>S 档 23 题</td><td>52.2%</td><td>抽样偏差，已用 118 题替换</td></tr>
+  <tr><td>RRF k=10</td><td class="ok">+4.24</td><td class="bad">全量 −0.87</td></tr>
+</table>
+</div>
+</div>
+<div class="note bad" style="margin-top:12px;font-size:12px">
+<b>今日的测量事故（第 5–8 次）</b><br>
+① 并查集单链合并：阈值 0.75 把 126/159 串成 3 个巨组（A~B、B~C 就成片）<br>
+② 模型 id 写错（deepseek-v4-flash 不存在）→ 合并全失败，被重试吞掉<br>
+③ <code>prediction_context</code> 从未写进预测文件 → 覆盖率显示 0/72（连 full-context 都 0%）<br>
+④ reasoning 吃预算：<code>finish_reason=length</code> 且 <code>text_tokens=0</code>，content 为空<br>
+<b>结论：装置 bug 伪装成机制结论，本项目已发生 8 次。</b>
+</div>
+<div class="note ok" style="margin-top:12px">
+<b>成本必须与效果同报（2026-12-04 起）</b><br>
+每个实验都要能回答"花了多少上下文、值不值"。口径：<code>每千 token 得分 = 非对抗 F1 ÷ (平均上下文 tok / 1000)</code>
+<table style="margin-top:8px">
+  <tr><th>臂</th><th class="num">非对抗</th><th class="num">上下文/题</th><th class="num">每千 tok 得分</th></tr>
+  <tr><td>grep k=5</td><td class="num">0.3929</td><td class="num">290</td><td class="num ok">1.35</td></tr>
+  <tr><td>observation</td><td class="num">0.4488</td><td class="num">376</td><td class="num">1.19</td></tr>
+  <tr><td>双单元</td><td class="num">0.4959</td><td class="num">1,495</td><td class="num">0.33</td></tr>
+  <tr><td><b>会话扩展（产品）</b></td><td class="num"><b>0.5680</b></td><td class="num">4,080</td><td class="num">0.14</td></tr>
+  <tr><td>full-context</td><td class="num">0.6074</td><td class="num">~24,576</td><td class="num bad">0.025</td></tr>
+</table>
+<b>两个答案都对</b>：要最高分用会话扩展（上下文 ×10.8 换 +11.9pp）；要性价比用 grep k=5。
+工具：<code>usage.mjs</code>（耗时+token+上下文）· <code>measure-context.mjs</code>（零成本量上下文）。
+</div>
+
+<div class="note bad" style="margin-top:12px">
+<b>★ reader 抖动是最大的测量误差来源（2026-12-04 实测）</b><br>
+同一输入 × 3 次（temperature=0）：<b>23% 的题判定会翻转</b>，单次准确率 25% / 30% / 37.5%（极差 12.5pp，n=40）。<br>
+把 52 道"读错"题用<b>完全相同的 prompt 与上下文</b>重跑，<b>69% 直接变对</b>。<br>
+→ n=199 时单次测量的标准差 ≈ 2.2pp，<b>能分辨的最小差异 ≈ 4.5pp</b>；全量 1986 题 ≈ 1.5pp。<br>
+<b>推论：今天所有 ±4pp 以内的结论都应写成"未测出差异"，而不是"无效"。</b>
+</div>
+<div class="note" style="margin-top:12px">
+<b>五条测量纪律</b><br>
+① 分层抽样必须按 <code>question_type</code> 分桶，不能"取前 N 条"（已翻车三次）。<br>
+② 判分默认多票多数，并记录 <code>votes</code>。<br>
+③ 只在同一批题、同一 reader、同一判分下比较。<br>
+④ 召回、总分、非对抗是三个不同的量，分别标注，不混用。<br>
+⑤ <b>效果必须与成本同报</b>：耗时、token、上下文三列缺一不可。<br>
+⑥ <b>召回不等于 F1</b>：已 5 次观察到"覆盖/召回↑ 而分数↓"（今天的窗口化最典型：覆盖 0.8492 最高、非对抗 0.3300 最低）。<br>
+⑦ <b>装置 bug 会伪装成机制结论</b>：今天又发生 3 次（判据把空预测当对、列白名单丢字段、实验脚本预算三等分）。<br>
+⑧ <b>单次测量不可信</b>：小样本 A/B 必须 3 次重复并报极差；差异小于噪声地板时只能写"未测出"。
+</div>
+</div>
+
+
+
+<h2 id="simplify">⑪b 精简路线（新方向）</h2>
+<div class="card">
+<p class="dim" style="margin:0 0 10px;font-size:12.5px">
+目标：<b>不掉功能测评 12/12、LoCoMo 非对抗下降 &lt; 4.5pp（噪声地板）</b>的前提下，降延迟、减上下文、删死代码。
+</p>
+
+<h3 style="margin-top:0">P0 无争议删除</h3>
+<table>
+  <tr><th>项</th><th>证据</th><th>收益</th></tr>
+  <tr><td><b>实体通道</b>（写入抽实体 + 查询 queryEntities + entity 表）</td><td class="bad">−2.7 / 0，且真实语料零区分度</td><td>少一次实体抽取 + 少一条召回通道</td></tr>
+  <tr><td>二跳代码（HOP2，已关）</td><td>0</td><td>删死代码</td></tr>
+  <tr><td>线索向量冷启动 45s</td><td class="ok">已加缓存 + 后台预热</td><td class="ok">p50 45s → 101ms</td></tr>
+  <tr><td>归并 in-place merge（≥0.95）</td><td>12,561 对里 0 对触发</td><td>简化写入路径</td></tr>
+</table>
+
+<h3>P1 需一次消融才能删</h3>
+<table>
+  <tr><th>项</th><th>待测</th><th>预期</th></tr>
+  <tr><td>sparse 通道</td><td>去掉后 recall/F1 掉多少</td><td>若 &lt;1pp 可去掉（省一次 embedding）</td></tr>
+  <tr><td>chunk 摘要生成</td><td>摘要层没进检索，只用于展示</td><td>若不是展示必需，停掉生成</td></tr>
+  <tr><td>MMR</td><td>已测提升召回 3pp</td><td>保留</td></tr>
+  <tr><td>双强度 / τ / stage</td><td>benchmark 测不出的正确性功能</td><td>保留，实现可简化</td></tr>
+</table>
+
+<h3>P2 参数收敛</h3>
+<table>
+  <tr><th>参数</th><th>建议</th></tr>
+  <tr><td><code>A_IMP 0.01</code></td><td>价值分无区分度，可置 0 并删掉分位计算</td></tr>
+  <tr><td><code>INJECT_TOTAL_CHARS 19200</code></td><td>测 12k / 19k / 24k 找拐点</td></tr>
+  <tr><td><code>DORMANT_PENALTY</code></td><td>库内无 dormant，实际无影响</td></tr>
+</table>
+
+<h3>当前性能基线（2026-12-04 实测）</h3>
+<table>
+  <tr><th>路径</th><th class="num">p50</th><th class="num">p95</th><th>说明</th></tr>
+  <tr><td>插件启动</td><td class="num">11 ms</td><td class="num">—</td><td>—</td></tr>
+  <tr><td><code>memory_search</code></td><td class="num">113 ms</td><td class="num">179 ms</td><td>含查询 embedding</td></tr>
+  <tr><td><code>memory_threads</code>（热）</td><td class="num ok">101 ms</td><td class="num">—</td><td>已加向量缓存</td></tr>
+  <tr><td><code>memory_threads</code>（冷）</td><td class="num bad">45 s</td><td class="num">—</td><td>已加后台预热</td></tr>
+  <tr><td><code>memory_projects</code></td><td class="num ok">4 ms</td><td class="num">7 ms</td><td>纯 SQL</td></tr>
+</table>
+
+<div class="note" style="margin-top:10px;font-size:12px">
+<b>验收标准（每删一项都要过）</b><br>
+① 功能测评 <b>12/12 不变</b>　② LoCoMo 199 题 × 3 次重复，非对抗下降 <b>&lt; 4.5pp</b><br>
+③ 延迟目标：search ≤ 80ms、threads ≤ 100ms、projects ≤ 5ms　④ 默认注入 ≤ 4k tok
+</div>
+</div>
+
+<h2 id="next">⑪ 下一步（2026-12-04 晚结论）</h2>
+<div class="card">
+<table>
+  <tr><th>优先</th><th>方向</th><th>依据</th><th>预期</th></tr>
+  <tr><td>1</td><td>把"读错"那 36% 搞清楚</td><td>证据在上下文里却读不出来 = 冗余度不足</td><td>这是最大的一块可动空间</td></tr>
+  <tr><td>2</td><td>状态 rollup <b>并存</b>而非替代</td><td>B 的多跳 +6.1 是真的，代价来自替代原文</td><td>多跳可能 +1~2pp 且不伤时序</td></tr>
+  <tr><td>3</td><td>写侧时间归一（C）</td><td>唯一还没测的写入侧机制</td><td>时序 +1~1.5pp</td></tr>
+  <tr><td>—</td><td class="bad">不做：实体消解 / 窗口化 / 全局 rollup 替换</td><td>今天全部实测为负</td><td>—</td></tr>
+</table>
+<div class="note" style="margin-top:10px;font-size:12px">
+<b>关于"超过天花板"</b>：当前架构下超不过。我们输的 146 题里 47% 需推导、36% 是读者不会用已有证据——
+写入侧补不了这两块。唯一被验证过的超越路径是<b>换掉输入单位</b>（Zep 的关系断言），
+代价是 single-session-assistant −17.7pp。
+</div>
+</div>
+
+<div class="foot">
+  参数与 schema 均从当前代码实测导出（<code>src/lib/core.js</code> K 常量、<code>PRAGMA user_version=12</code>、56 个 schema 对象）。<br>
+  实验细节：<code>eval/bench/bench/REPORT-TUNING-SUMMARY.md</code>（总台账）· <code>design/TUNING-REPORT.md</code>（调优过程）·
+  <code>eval/bench/bench/lme/REPORT-*.md</code>（LongMemEval）· <code>design/CURRENT.md</code>（方案入口）
+</div>
+
+</div>
+<script>
+  document.querySelectorAll('nav a').forEach(a=>{
+    a.addEventListener('click',e=>{
+      const el=document.querySelector(a.getAttribute('href'));
+      if(el){e.preventDefault();el.scrollIntoView({behavior:'smooth',block:'start'})}
+    })
+  })
+</script>
+</body>
+</html>
