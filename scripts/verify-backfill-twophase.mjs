@@ -23,7 +23,7 @@ function boot(config) {
 }
 
 const FACTS = [
-  ['路由拨号', '中兴 BE5100 Pro，IPv4 桥接，DHCP 分配 100.64.0.0/10 段'],
+  ['路由拨号', '某品牌路由器，IPv4 桥接，DHCP 分配 运营商 CGNAT 段 段'],
   ['端口转发', '外网 31943 转发到内网 443，先确认 TCP 连通性再谈 SNI'],
   ['证书签发', 'Caddy 自动申请，域名解析必须先生效，否则 challenge 失败'],
   ['数据库迁移', 'schema v15 只加列不重建表，避免 CHECK 约束导致整表拷贝'],

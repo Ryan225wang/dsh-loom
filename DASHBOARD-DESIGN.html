@@ -100,7 +100,7 @@
 <h3 style="margin-top:0">2026-12-04 新增的三件事（都已上线）</h3>
 <table>
   <tr><th>能力</th><th>是什么</th><th>工具</th><th>实测</th></tr>
-  <tr><td><b>线索（thread）</b></td><td>把"一件事的来龙去脉"抽成单元：目标 / 起止 / 3-8 个节点 / 结论 / 待办</td><td><code>memory_threads</code></td><td>358 条；"家庭服务器搭建过程"能讲出 11-05 网盘 → 11-07 HAOS → 11-11 监控栈 → 11-24 升级清单</td></tr>
+  <tr><td><b>线索（thread）</b></td><td>把"一件事的来龙去脉"抽成单元：目标 / 起止 / 3-8 个节点 / 结论 / 待办</td><td><code>memory_threads</code></td><td>358 条；"自建服务器搭建过程"能讲出 11-05 网盘 → 11-07 HAOS → 11-11 监控栈 → 11-24 升级清单</td></tr>
   <tr><td><b>项目（project）</b></td><td>线索按 <code>part_of</code> 归到项目下，支持全景盘点</td><td><code>memory_projects</code></td><td>71 个项目 / 348 条归属；"我有几摊事"可直接答</td></tr>
   <tr><td><b>推理链（derived_from）</b></td><td>结论 → 前提的依赖边；前提失效时自动给结论标 stale</td><td>检索结果里的 <code>【需复核】</code></td><td>81 条边；CGNAT → 公网 的真实案例已生效</td></tr>
 </table>
@@ -404,8 +404,8 @@
 <table>
   <tr><th>能力</th><th class="num">结果</th><th>说明</th></tr>
   <tr><td>单条事实（memory_search）</td><td class="num ok">4/4</td><td>路由器 IP、公网 IP、sqlite-vec 坑、LoCoMo 分数</td></tr>
-  <tr><td>知识更新（覆盖）</td><td class="num ok">2/2</td><td>DDNS 已上线、旧结论被取代</td></tr>
-  <tr><td>过程线索（memory_threads）</td><td class="num ok">3/3</td><td>能讲出"家庭服务器搭建过程"的完整时间线</td></tr>
+  <tr><td>知识更新（覆盖）</td><td class="num ok">2/2</td><td>域名解析已生效、旧结论被取代</td></tr>
+  <tr><td>过程线索（memory_threads）</td><td class="num ok">3/3</td><td>能讲出"自建服务器搭建过程"的完整时间线</td></tr>
   <tr><td>项目全景（memory_projects）</td><td class="num ok">2/2</td><td>"我有几摊事""哪些没做完"</td></tr>
   <tr><td>推理链（stale 标记）</td><td class="num ok">1/1</td><td>前提失效的结论带【需复核】</td></tr>
   <tr><td><b>合计</b></td><td class="num ok"><b>12/12</b></td><td>11 条第 1 名命中，1 条第 4 名</td></tr>

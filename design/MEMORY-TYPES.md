@@ -105,7 +105,7 @@ arXiv 2309.02427v3《Cognitive Architectures for Language Agents》（Sumers, Ya
 **但有个折中值得做**：记"技能的使用经验"而不是技能本身。
 
 ```
-技能：家庭服务器搭建    ← 在 DSH skills 里
+技能：自建服务器搭建    ← 在 DSH skills 里
 经验：它的第 3 步在 CGNAT 环境下不适用   ← 这条才是记忆
 ```
 

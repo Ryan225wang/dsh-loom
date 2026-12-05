@@ -6,7 +6,7 @@ import { parseThreads, renderThread, threadRow } from '../offline/threads.js'
 // --- 1. 正常解析 ---
 {
   const reply = `\`\`\`json
-{"threads":[{"title":"家庭服务器搭建","goal":"把家里那台服务器搭起来","status":"ongoing",
+{"threads":[{"title":"自建服务器搭建","goal":"把家里那台服务器搭起来","status":"ongoing",
 "t_start":"2026-11-01","t_end":"","nodes":[
 {"kind":"request","gist":"选定机柜尺寸"},{"kind":"blocker","gist":"内宽超标，改成19英寸兼容"},
 {"kind":"result","gist":"装机柜并上架"}],"outcome":"机柜已上架","open_questions":["UPS 断电脚本"]}]}
@@ -14,7 +14,7 @@ import { parseThreads, renderThread, threadRow } from '../offline/threads.js'
   const list = parseThreads(reply)
   assert.equal(list.length, 1, '围栏与废话要能容忍')
   const t = list[0]
-  assert.equal(t.title, '家庭服务器搭建')
+  assert.equal(t.title, '自建服务器搭建')
   assert.equal(t.status, 'ongoing')
   assert.equal(t.nodes.length, 3)
   assert.equal(t.open_questions[0], 'UPS 断电脚本')
@@ -51,8 +51,8 @@ import { parseThreads, renderThread, threadRow } from '../offline/threads.js'
 
 // --- 5. 落库行：标题带「线索：」前缀，category 用 fact（不新开 category） ---
 {
-  const row = threadRow({ title: '家庭服务器', goal: 'g', status: 'done', nodes: [{ gist: 'a' }, { gist: 'b' }], outcome: 'o' })
-  assert.equal(row.title, '线索：家庭服务器', '前缀用于检索与人眼识别')
+  const row = threadRow({ title: '自建服务器', goal: 'g', status: 'done', nodes: [{ gist: 'a' }, { gist: 'b' }], outcome: 'o' })
+  assert.equal(row.title, '线索：自建服务器', '前缀用于检索与人眼识别')
   assert.equal(row.category, 'fact', 'memory 表 CHECK 只有四值，不新增 category')
   assert.ok(row.keywords.includes('thread'), '关键词里要能识别出这是线索')
 }

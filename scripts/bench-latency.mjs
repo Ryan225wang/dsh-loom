@@ -15,7 +15,7 @@ const bootMs = Date.now() - t0
 
 const QS = [
   '路由器的ip是什么', '我的公网ip是什么', 'DDNS 做好了吗', '归并为什么从来没触发',
-  '跨轮聚合的效果', 'sqlite-vec 向量通道', '家庭服务器搭建过程', '我有几摊事',
+  '跨轮聚合的效果', 'sqlite-vec 向量通道', '自建服务器搭建过程', '我有几摊事',
   '记忆插件的评测结论', '会话扩展的依据', '上下文前缀为什么无效', 'LoCoMo 分数',
 ]
 
@@ -46,6 +46,6 @@ for (const r of rows) {
 }
 
 // 一次 search 的返回规模
-const out = await tools.get('memory_search').execute({ query: '家庭服务器搭建过程', limit: 5 })
+const out = await tools.get('memory_search').execute({ query: '自建服务器搭建过程', limit: 5 })
 console.log(`\nsearch 返回 ${out?.length ?? 0} 条，总字符 ${JSON.stringify(out).length}`)
 for (const d of dis) d()

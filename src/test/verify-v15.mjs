@@ -34,7 +34,7 @@ async function w(input) {
 console.log('=== ① 偏好 ===')
 await w({ category: 'user', title: '回答语言', text: '以后都用中文回答，不要中英混排。' })
 await w({ category: 'user', title: '部署习惯', text: '部署前必须先跑 migrate。' })
-await w({ category: 'fact', title: '路由器型号', text: '中兴 BE5100 Pro。' })
+await w({ category: 'fact', title: '路由器型号', text: '某品牌路由器。' })
 const prefs = selectPreferences(db, { max: 5 })
 console.log('识别出的偏好条数:', prefs.length, '（期望 2：一条显式偏好 + 一条"必须先"指令）')
 for (const p of prefs) console.log('  ·', p.title, '→', String(p.text).slice(0, 30))

@@ -288,7 +288,7 @@ export function createTools(deps) {
       parameters: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: '要还原的事情，例如"家庭服务器搭建"。' },
+          query: { type: 'string', description: '要还原的事情，例如"自建服务器搭建"。' },
           limit: { type: 'integer', minimum: 1, maximum: 20, description: '可选：返回条数，默认 8。' },
         },
         required: ['query'],

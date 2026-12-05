@@ -19,15 +19,15 @@ apply({
 
 const CASES = [
   // --- A. 单条事实（memory_search）---
-  { g: 'A', q: '路由器的ip是什么', want: /192\.168\.5\.1|中兴/, tool: 'memory_search' },
+  { g: 'A', q: '路由器的ip是什么', want: /192\.0\.2\.1|路由器/, tool: 'memory_search' },
   { g: 'A', q: '我的公网ip是多少', want: /112\.64\.9\.253/, tool: 'memory_search' },
   { g: 'A', q: 'sqlite-vec 有什么坑', want: /sqlite-vec|vec0/i, tool: 'memory_search' },
   { g: 'A', q: 'LoCoMo 全量跑出来多少分', want: /LoCoMo|0\.5[0-9]|非对抗/, tool: 'memory_search' },
   // --- B. 知识更新 / 覆盖 ---
-  { g: 'B', q: 'DDNS 做了吗，域名是什么', want: /example\.cn|DDNS 已上线/, tool: 'memory_search' },
+  { g: 'B', q: 'DDNS 做了吗，域名是什么', want: /example\.cn|域名解析已生效/, tool: 'memory_search' },
   { g: 'B', q: '现在还能不能做端口映射', want: /DDNS|公网|端口映射/, tool: 'memory_search' },
   // --- C. 过程 / 线索（memory_threads）---
-  { g: 'C', q: '家庭服务器搭建过程', want: /线索：(家庭网盘部署|Home Assistant 部署|部署 HAOS)/, tool: 'memory_threads' },
+  { g: 'C', q: '自建服务器搭建过程', want: /线索：(家庭网盘部署|Home Assistant 部署|部署 HAOS)/, tool: 'memory_threads' },
   { g: 'C', q: '记忆插件是怎么演进的', want: /线索：/, tool: 'memory_threads' },
   { g: 'C', q: '跨轮聚合是怎么验证的', want: /线索：/, tool: 'memory_threads' },
   // --- D. 项目全景（memory_projects）---

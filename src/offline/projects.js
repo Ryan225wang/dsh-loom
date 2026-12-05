@@ -1,7 +1,7 @@
 // 项目级线索：把多条线索归到一个"项目"下（thread --part_of--> project）。
 //
 // 为什么需要：线索是按窗口抽的"单件事"（机柜设计 / 部署 HAOS / 监控栈），
-// 用户问"讲一下家庭服务器搭建过程"时，需要的是一个**项目**把这几条串起来。
+// 用户问"讲一下自建服务器搭建过程"时，需要的是一个**项目**把这几条串起来。
 //
 // 用现成的 part_of 关系，不新增表、不新增 category：
 //   项目本身也是一条 memory（category='topic'，标题前缀「项目：」）
@@ -15,7 +15,7 @@ export const PROJECT_PROMPT = [
   '- Only group threads that clearly belong to the same larger effort.',
   '- A project usually has 2-8 threads. Leave a thread ungrouped if it stands alone.',
   '- Do NOT invent projects for generic topics (misc, other, general).',
-  '- Project name: short noun phrase (<= 16 chars), e.g. "家庭服务器", "记忆插件", "机柜制作".',
+  '- Project name: short noun phrase (<= 16 chars), e.g. "自建服务器", "记忆插件", "机柜制作".',
   'Output ONLY JSON: {"projects":[{"name":"","goal":"","threads":["<thread title without the 线索：prefix>"]}]}',
 ].join('\n')
 
