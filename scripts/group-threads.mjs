@@ -15,7 +15,7 @@ const DRY = process.argv.includes('--dry')
 const yaml = fs.readFileSync(path.join(os.homedir(), '.dsh', '.credentials.yaml'), 'utf8')
 const KEY = yaml.match(/QWEN_TOKEN_PLAN_CN_API_KEY:\s*(\S+)/)[1]
 
-const { PROJECT_PROMPT, parseProjects, projectRow, linkThreadToProject } = await import(`${SRC}/lifecycle/projects.js`)
+const { PROJECT_PROMPT, parseProjects, projectRow, linkThreadToProject } = await import(`${SRC}/offline/projects.js`)
 const { openDb } = await import(`${SRC}/store/db.js`)
 const { writeMemory } = await import(`${SRC}/lifecycle/write.js`)
 const repo = await import(`${SRC}/store/repo.js`)

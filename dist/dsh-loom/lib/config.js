@@ -13,20 +13,25 @@ import { K } from './core.js'
  */
 export const DEFAULTS = Object.freeze({
   enabled: true,
-  scope: 'both',
   injectMaxItems: K.L2_MAX_ITEMS,
-  // L1（首轮常驻 600）+ L2（条件注入 800）之和，即单条消息的总字符预算。
-  injectMaxChars: K.L1_CHARS + K.L2_CHARS,
   autoInject: true,
-  embedBackend: 'dml',
+  // ★ 默认 cpu 而不是 dml：实测（本机、bge-m3-sparse、1024 维）
+  //   dml 加载 6.2s / 20 条 3.45s（172ms/条）
+  //   cpu 加载 5.7s / 20 条 1.57s（ 78ms/条）→ CPU 快 2.2 倍
+  //   DML 在这台机器上没有体现出加速，反而慢；需要 GPU 的机器可自行改回 dml。
+  embedBackend: 'cpu',
   embedModelPath: '',
   sessionWriteCap: K.SESSION_WRITE_CAP,
-  // K 里没有 GC 上限常量（§19 未定义），M1 取 5000 作为软上限。
-  gcMaxItems: 5000,
   // observation 抽取：默认关闭。开启需要显式给出 provider/model（插件不猜路由）。
   observeOnCompaction: false,
   observeProvider: '',
   observeModel: '',
+
+  // ---- 读时重判（实验特性，默认关）----
+  rejudge: false,
+  rejudgeProvider: '',
+  rejudgeModel: '',
+  rejudgeMax: 12,
 })
 
 /** 记忆作用域：both=全局库+项目库，两者物理分离（FR-22）。 */
@@ -52,21 +57,11 @@ export const Config = z.object({
       .description('总开关。关闭后不再写入、检索与注入记忆；改动立即生效，无需重载插件。'),
   ),
 
-  scope: z.union(SCOPES)
-    .default(DEFAULTS.scope)
-    .description('记忆作用域：both 同时使用全局库与项目库；global 只读写全局库；project 只读写当前项目库。'),
-
   injectMaxItems: z.natural()
     .min(1)
     .max(20)
     .default(DEFAULTS.injectMaxItems)
     .description('自动注入的记忆条数上限（L2 条件注入层）。过大将挤占对话上下文。'),
-
-  injectMaxChars: z.natural()
-    .min(200)
-    .max(K.MAX_TEXT)
-    .default(DEFAULTS.injectMaxChars)
-    .description('自动注入的记忆总字符预算，超出部分按分数截断。L1 常驻层与 L2 条件层共用该预算。'),
 
   autoInject: z.boolean()
     .default(DEFAULTS.autoInject)
@@ -75,7 +70,7 @@ export const Config = z.object({
   embedBackend: z.union(EMBED_BACKENDS)
     .default(DEFAULTS.embedBackend)
     .description(
-      '向量检索后端。off=纯词法（默认，不加载模型）；cpu=ONNX on CPU；' +
+      '向量检索后端。off=纯词法（不加载模型）；cpu=ONNX on CPU（默认，实测比 dml 快 2.2 倍）；' +
         'dml=DirectML（Windows GPU，失败自动回落 cpu）。启用后首次检索才懒加载模型。',
     ),
 
@@ -89,12 +84,6 @@ export const Config = z.object({
     .default(DEFAULTS.sessionWriteCap)
     .description('单个会话的写入条数上限，防止一次长会话把记忆库刷爆；达到上限后写入会被拒绝。'),
 
-  gcMaxItems: z.natural()
-    .min(100)
-    .max(1_000_000)
-    .default(DEFAULTS.gcMaxItems)
-    .description('记忆库条数软上限。超出后 GC 按分数与时间清理低价值记忆，清理前先落备份。'),
-
   // ---- observation 抽取（实验特性，默认全关）----
   observeOnCompaction: z.boolean().default(DEFAULTS.observeOnCompaction).description(
     '压缩时抽取 observation（实验特性）。需要同时填好 provider 与 model 才会生效，否则静默跳过。',
@@ -104,6 +93,24 @@ export const Config = z.object({
   ),
   observeModel: z.string().default(DEFAULTS.observeModel).description(
     '抽取使用的模型 id，例如 deepseek-v4.1-flash。留空即关闭抽取。',
+  ),
+
+  // ---- 读时重判（对候选批量判"要不要用 / 是否已过时"）----
+  rejudge: hotReloadable(
+    z.boolean().default(DEFAULTS.rejudge).description(
+      '读时重判：每次检索后对前 N 个候选批量问两个问题（要不要用 / 是否已过时），' +
+      '再按概率调整排序。**每轮多一次模型调用**（最多 12 条候选、4 秒超时），失败静默回落。' +
+      '需要同时填好 provider 与 model 才会生效。',
+    ),
+  ),
+  rejudgeProvider: z.string().default(DEFAULTS.rejudgeProvider).description(
+    '重判使用的 provider 路由；留空则回退到 observeProvider。',
+  ),
+  rejudgeModel: z.string().default(DEFAULTS.rejudgeModel).description(
+    '重判使用的模型 id；留空则回退到 observeModel。建议用便宜快模型。',
+  ),
+  rejudgeMax: z.natural().min(1).max(32).default(DEFAULTS.rejudgeMax).description(
+    '单次重判的候选条数上限。越大越准，也越贵；超过 32 条时模型容易漏判。',
   ),
 })
 

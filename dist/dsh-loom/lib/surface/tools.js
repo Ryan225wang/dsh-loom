@@ -150,6 +150,26 @@ export function createTools(deps) {
             maximum: 1,
             description: '可选重要度 0..1；缺省由 category 决定（user 最高、topic 最低）。',
           },
+          valueKey: {
+            type: 'string',
+            maxLength: 60,
+            description:
+              '可选：这条记忆属于哪条「属性线」（写成 `东西 · 属性`，如「部署 · 端口」）。' +
+              '填了之后同一 key 的历史值会排成一条时间线，能回答"以前是多少、什么时候变的"。' +
+              '只在你确实知道属性名时填，猜错会污染整条线。',
+          },
+          changed: {
+            type: 'boolean',
+            description:
+              '配合 valueKey：当用户**明确说明**这个值变了（不是你没听清）时传 true，' +
+              '否则新值会被标记为"与旧值矛盾"，注入时会提示需复核。',
+          },
+          directive: {
+            type: 'boolean',
+            description:
+              '是否为偏好/长期指令（如"以后都用中文回答""不要给我加总结"）。' +
+              '这类记忆会进【偏好】常驻块，不走检索排序——因为它和问题在词法上通常对不上。',
+          },
         },
         required: ['category', 'title', 'text'],
       },
@@ -157,6 +177,9 @@ export function createTools(deps) {
       execute: async (args = {}) => {
         const input = {
           category: normalizeCategory(args.category),
+          ...(typeof args.valueKey === 'string' && args.valueKey.trim() ? { valueKey: args.valueKey.trim() } : {}),
+          ...(args.changed === true ? { changed: true } : {}),
+          ...(args.directive === true ? { directive: true } : {}),
           title: requireString(args.title, 'title'),
           text: requireString(args.text, 'text'),
         }

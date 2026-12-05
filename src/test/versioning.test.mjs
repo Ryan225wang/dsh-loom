@@ -122,17 +122,28 @@ function deps(at, probe) {
     text: '用户坐飞机偏好靠窗座位。',
     score: 0.9,
   })
-  const probe = probeFor([{ id: a.id, similarity: 0.97, category: 'user', kind: 'note' }])
+  // probe 行必须带 title：真实 probe 取的是 repo.getMemory 的完整行，
+  // 而"是否同一条"现在要看 category+title（见 write.js classify 的注释）。
+  const probe = probeFor([{ id: a.id, similarity: 0.97, category: 'user', kind: 'note', title: '偏好：窗口座位' }])
   const b = await writeMemory(deps(T2, probe), {
     category: 'user',
     title: '偏好：窗口座位',
     text: '用户坐飞机偏好靠窗座位（靠窗能看到云）。',
     score: 0.9,
   })
-  assert.equal(b.action, 'merge', `真近重复仍应归并，实际 ${b.action}`)
-  const row = repo.getMemory(db, a.id)
-  assert.ok(String(row.text).includes('云'), '归并时取信息更全的那份')
-  assert.equal(row.status, 'active', '归并不改变状态')
+  // ★ 期望已按标定修正（2026-12-05）：同标题但正文有实质补充（Jaccard 0.625）
+  //   不再归并，而是 supersede——旧版本留 valid_to，"以前是什么"仍可查。
+  //   归并只保留给字面几乎一致（≥0.90）的真重复。
+  assert.equal(b.action, 'supersede', `同标题补充内容应 supersede，实际 ${b.action}`)
+  // supersede 语义：旧行**正文一个字都不改**（历史可查），只标 status/valid_to。
+  const oldRow = repo.getMemory(db, a.id)
+  assert.equal(String(oldRow.text), '用户坐飞机偏好靠窗座位。', '旧版本正文必须原样保留')
+  assert.equal(oldRow.status, 'superseded', '旧版本应被标记为 superseded')
+  assert.ok(oldRow.valid_to, 'superseded 必须写 valid_to，否则"以前是 X"没法判断时间范围')
+  // 新行才带补充信息
+  const newRow = repo.getMemory(db, b.id)
+  assert.ok(String(newRow.text).includes('云'), '新版本承载补充信息')
+  assert.equal(newRow.status, 'active')
 }
 
 // --- 6. contradicts 边被写入 ---

@@ -26,8 +26,13 @@ const DAY_MS = 86_400_000
 
 /** GC 与裁剪默认值（SRS FR-19：>5000 条 / >20MB；DATA：history 5 版、audit 30 天）。 */
 export const DEFAULTS = Object.freeze({
-  maxItems: 5000,
-  maxBytes: 20 * 1024 * 1024,
+  // ★ 2026-12-05 调整：原值 5000 / 20MB 太小。
+  //   线上 1187 条记忆 + 1187 条 1024 维向量 = 24.8MB，**一加载就触线**，
+  //   GC 直接把 164 条记忆硬删除（有备份，但对用户是静默的数据消失）。
+  //   向量让每条约 4KB，5000 条光向量就 20MB，所以两个上限都要放大：
+  //   条数 5000 → 20000，字节 20MB → 256MB。
+  maxItems: 20000,
+  maxBytes: 256 * 1024 * 1024,
   auditDays: 30,
   historyKeep: K.HISTORY_KEEP,
 })
@@ -268,6 +273,9 @@ export function backupJsonl(db, dir, now = Date.now(), ids = null) {
 // ---------------------------------------------------------------------------
 
 const VICTIM_SQL = {
+  // archived 排在最前：已经在隔离区的行最该被真正回收
+  archived:
+    "SELECT id FROM memory WHERE status = 'archived' ORDER BY valid_to ASC, created_at ASC, id ASC",
   expired:
     "SELECT id FROM memory WHERE status = 'expired' ORDER BY valid_to ASC, created_at ASC, id ASC",
   superseded:
@@ -280,7 +288,7 @@ const VICTIM_SQL = {
 
 function pickVictims(db, need) {
   const out = []
-  for (const status of ['expired', 'superseded', 'active']) {
+  for (const status of ['archived', 'expired', 'superseded', 'active']) {
     if (out.length >= need) break
     const rows = db.prepare(`${VICTIM_SQL[status]} LIMIT ?`).all(need - out.length)
     for (const row of rows) if (!out.includes(row.id)) out.push(row.id)
@@ -313,6 +321,15 @@ function deletionTarget({ count, bytes, maxItems, maxBytes, overItems, overBytes
  * @param {{repo?: object, now?: number, backupDir?: string, maxItems?: number, maxBytes?: number}} [opts]
  * @returns {{deleted: number, backupPath: string|null, errors: {id: string, error: string}[]}}
  */
+/** GC 的每次实际动作都留审计（2026-12-05 的事故里，删除是完全静默的）。 */
+function recordGcAudit(db, now, detail) {
+  try {
+    db.prepare(
+      "INSERT INTO audit (at, event, memory_id, session_id, detail) VALUES (?, 'gc', NULL, NULL, ?)",
+    ).run(now, JSON.stringify(detail))
+  } catch { /* 审计失败不影响回收本身 */ }
+}
+
 export function gc(db, opts = {}) {
   assertDb(db, 'gc')
   const repo = opts.repo ?? defaultRepo
@@ -320,29 +337,108 @@ export function gc(db, opts = {}) {
   const maxItems = toCount(opts.maxItems, DEFAULTS.maxItems, 'maxItems')
   const maxBytes = toCount(opts.maxBytes, DEFAULTS.maxBytes, 'maxBytes')
 
-  const count = Number(repo.countMemories(db))
+  // ★ 上限只对 **active** 生效。
+  //   以前用的是全表计数，于是"隔离出来的 archived 行"仍然占额度，
+  //   下一次 sweep 又会继续隔离 active —— 连环把库清空（测试里 5 条被隔离 4 条）。
+  const activeCount = Number(
+    db.prepare("SELECT COUNT(*) AS n FROM memory WHERE status = 'active'").get()?.n ?? 0,
+  )
+  const archivedCount = Number(
+    db.prepare("SELECT COUNT(*) AS n FROM memory WHERE status = 'archived'").get()?.n ?? 0,
+  )
   const bytes = databaseBytes(db)
-  const overItems = count > maxItems
+  const overItems = activeCount > maxItems
   const overBytes = bytes > maxBytes
-  if (!overItems && !overBytes) return { deleted: 0, backupPath: null, errors: [] }
+  // quarantineCap=0 表示"强制回收隔离区"（运维/测试用），此时即使没超限也要处理
+  const forceRecycle = Number(opts.quarantineCap) === 0 && archivedCount > 0
+  if (!overItems && !overBytes && !forceRecycle) {
+    return { deleted: 0, quarantined: 0, backupPath: null, errors: [] }
+  }
 
-  const need = deletionTarget({ count, bytes, maxItems, maxBytes, overItems, overBytes })
-  const victims = need > 0 ? pickVictims(db, need) : []
-  // 没有删除就不备份（幂等）；备份失败时异常上抛，一个都不删
-  if (victims.length === 0) return { deleted: 0, backupPath: null, errors: [] }
+  const need = deletionTarget({ count: activeCount, bytes, maxItems, maxBytes, overItems, overBytes })
+  const quarantine = opts.quarantine !== false
+  const quarantineCap = Number.isFinite(Number(opts.quarantineCap))
+    ? Math.max(0, Number(opts.quarantineCap))
+    : Math.max(50, Math.floor(maxItems * 0.1))
 
-  const backupPath = backupJsonl(db, opts.backupDir ?? defaultBackupDir(), now, victims)
+  // ---- 第一优先：回收隔离区（真的能腾出空间）----
+  // 触发条件：隔离区超阈值，或者只是"字节超限"（这时绝不能动 active）
+  const shouldRecycle = archivedCount > 0 && (archivedCount >= quarantineCap || (overBytes && !overItems) || forceRecycle)
   let deleted = 0
+  let quarantined = 0
   const errors = []
-  for (const id of victims) {
-    try {
-      const res = repo.hardDelete(db, id)
-      if (res?.deleted) deleted += 1
-    } catch (err) {
-      errors.push({ id, error: message(err) })
+  let backupPath = null
+
+  if (shouldRecycle || forceRecycle) {
+    const recyclable = db
+      .prepare("SELECT id FROM memory WHERE status = 'archived' ORDER BY valid_to ASC, created_at ASC LIMIT ?")
+      // forceRecycle（cap=0）时把隔离区清空；否则只回收到满足额度
+      .all(forceRecycle ? archivedCount : Math.max(1, need))
+      .map((r) => r.id)
+    if (recyclable.length) {
+      backupPath = backupJsonl(db, opts.backupDir ?? defaultBackupDir(), now, recyclable)
+      for (const id of recyclable) {
+        try {
+          const res = repo.hardDelete(db, id)
+          if (res?.deleted) deleted += 1
+        } catch (err) {
+          errors.push({ id, error: message(err) })
+        }
+      }
+      if (deleted > 0) recordGcAudit(db, now, { deleted, quarantined: 0, backupPath, overItems, overBytes, phase: 'recycle' })
+      // 回收后如果仍然超限（条数），继续走隔离
+      const left = Number(db.prepare("SELECT COUNT(*) AS n FROM memory WHERE status = 'active'").get()?.n ?? 0)
+      if (!(left > maxItems)) {
+        return { deleted, quarantined: 0, backupPath, errors, overItems, overBytes, phase: 'recycle' }
+      }
     }
   }
-  return { deleted, backupPath, errors }
+
+  // ---- 第二优先：隔离 active（**只在条数超限时**）----
+  // 字节超限但条数没超 → 不动 active。理由：隔离不释放页面，只会让数据暂时不可见，
+  // 那正是 2026-12-05 丢 164 条记忆的形态。宁可超一点体积，也不偷偷藏用户数据。
+  if (quarantine && overItems) {
+    const victims = pickVictims(db, Math.max(0, activeCount - maxItems)).filter((id) => {
+      const row = db.prepare('SELECT status FROM memory WHERE id = ?').get(id)
+      return row && row.status !== 'archived'
+    })
+    if (victims.length) {
+      backupPath = backupPath ?? backupJsonl(db, opts.backupDir ?? defaultBackupDir(), now, victims)
+      for (const id of victims) {
+        try {
+          // archived 的 CHECK 要求 valid_to 非空；正文与 id 一个字都不改
+          db.prepare(
+            "UPDATE memory SET status = 'archived', stage = 'archived', valid_to = COALESCE(valid_to, ?) WHERE id = ? AND status <> 'archived'",
+          ).run(now, id)
+          quarantined += 1
+        } catch (err) {
+          errors.push({ id, error: message(err) })
+        }
+      }
+      if (quarantined > 0) {
+        recordGcAudit(db, now, { deleted: 0, quarantined, backupPath, overItems, overBytes, phase: 'quarantine' })
+      }
+    }
+    return { deleted, quarantined, backupPath, errors, overItems, overBytes, phase: quarantined ? 'quarantine' : deleted ? 'recycle' : null }
+  }
+
+  // quarantine 关闭时保留旧行为（显式硬删），供运维强制回收时使用
+  if (!quarantine) {
+    const victims = pickVictims(db, need)
+    if (!victims.length) return { deleted, quarantined: 0, backupPath, errors, overItems, overBytes, phase: null }
+    backupPath = backupPath ?? backupJsonl(db, opts.backupDir ?? defaultBackupDir(), now, victims)
+    for (const id of victims) {
+      try {
+        const res = repo.hardDelete(db, id)
+        if (res?.deleted) deleted += 1
+      } catch (err) {
+        errors.push({ id, error: message(err) })
+      }
+    }
+    if (deleted > 0) recordGcAudit(db, now, { deleted, quarantined: 0, backupPath, overItems, overBytes, phase: 'hard-delete' })
+  }
+
+  return { deleted, quarantined, backupPath, errors, overItems, overBytes, phase: null }
 }
 
 // ---------------------------------------------------------------------------
@@ -375,6 +471,8 @@ export function sweep(deps = {}, opts = {}) {
     historyPruned: 0,
     auditPruned: 0,
     gcDeleted: 0,
+    gcQuarantined: 0,
+    gcPhase: null,
     backupPath: null,
     errors: [],
     ms: 0,
@@ -404,8 +502,13 @@ export function sweep(deps = {}, opts = {}) {
         backupDir: merged.backupDir,
         maxItems: merged.maxItems,
         maxBytes: merged.maxBytes,
+        quarantine: opts.quarantine,
+        // 测试与运维可以用更小的隔离阈值把"回收"这条路跑到
+        quarantineCap: opts.quarantineCap ?? merged.quarantineCap,
       })
       out.gcDeleted = Number(res.deleted ?? 0)
+      out.gcQuarantined = Number(res.quarantined ?? 0)
+      out.gcPhase = res.phase ?? null
       out.backupPath = res.backupPath ?? null
       for (const err of res.errors ?? []) out.errors.push({ step: 'gc', ...err })
     }],

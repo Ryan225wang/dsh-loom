@@ -60,7 +60,7 @@ export function vecEnabled(db) {
 }
 
 /** 代码期望的 schema 版本；库版本高于此值拒绝启动（DATA §5 版本校验）。 */
-export const CODE_SCHEMA_VERSION = 14
+export const CODE_SCHEMA_VERSION = 18
 
 /** 等锁超时，来自 DATA §1。K 中没有对应项，故留在本层。 */
 const BUSY_TIMEOUT_MS = 5000
@@ -500,6 +500,118 @@ CREATE INDEX IF NOT EXISTS idx_edge_relation ON edge(relation);
 ALTER TABLE memory ADD COLUMN stale_reason TEXT;
 `
 
+/**
+ * v15：三件事一次做完（都只加列/加表，不重建任何表）。
+ *
+ * ① 值历史 value_history：facts 的 `key · attribute` 时间线。
+ *    为什么不能只靠 supersede：supersede 抛旧条、留 valid_to，
+ *    回答"以前是多少"要回滚整条记忆；值历史把**同一条属性的一条线**留在一起。
+ *
+ * ② memory.value_key：这条记忆属于哪个属性线（空 = 不参与）。
+ *    只认显式给出的键，不猜——键猜错会污染整条线。
+ *
+ * ③ memory.directive：偏好/长期指令标记（1 = 是）。
+ *    为什么不加 category：category 有 CHECK，加值要重建表，本项目为此吃过两次亏。
+ */
+const V15_VALUE_HISTORY_SQL = `
+ALTER TABLE memory ADD COLUMN value_key TEXT;
+ALTER TABLE memory ADD COLUMN directive INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX idx_memory_directive ON memory(directive, created_at DESC);
+
+CREATE TABLE value_history (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  key        TEXT NOT NULL,
+  value      TEXT NOT NULL,
+  date       TEXT,
+  conflict   INTEGER NOT NULL DEFAULT 0,
+  memory_id  TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_value_key ON value_history(key, created_at DESC);
+CREATE INDEX idx_value_memory ON value_history(memory_id);
+`
+
+/**
+ * v16：删掉 cue 表。
+ *
+ * 为什么：v12 建它是想做"预期查询"通道，但**从来没有实现写入路径**——
+ * 线上库 0 行，全库只有建表语句。留着只是让 schema 多一张永远空的表。
+ * 迁移里保留 v12（老库要能按顺序升级），v16 负责把它清掉。
+ */
+const V16_DROP_CUE_SQL = `
+DROP INDEX IF EXISTS idx_cue_memory;
+DROP TABLE IF EXISTS cue;
+`
+
+/**
+ * v17：给 status 的 CHECK 加上 'archived'。
+ *
+ * 为什么要这一档：GC 改成"先隔离再删"后，被回收的候选先标成 archived ——
+ * 但 v1 的 CHECK 只允许 active/superseded/expired/deleted，直接 UPDATE 会被拒。
+ * SQLite 改不了 CHECK，只能重建表。
+ *
+ * ★ 这次**不手抄列名**：从 sqlite_master 里取出当前 DDL，只替换 status 的枚举，
+ *   再按 PRAGMA 的列顺序整表搬运。手抄 40 列正是本项目反复出事的地方
+ *   （v4/v13/v14 三次重建都是手写的，每次都要重列约束与索引）。
+ */
+function migrateV17ArchivedStatus(db) {
+  const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memory'").get()
+  if (!row?.sql) throw new Error('v17: 找不到 memory 表的 DDL')
+  const oldDdl = String(row.sql)
+
+  // 只改 status 的枚举（其余约束、默认值、注释原样保留）
+  const patched = oldDdl.replace(
+    /CHECK \(status IN \('active','superseded','expired','deleted'\)\)/,
+    "CHECK (status IN ('active','superseded','expired','deleted','archived'))",
+  )
+  if (patched === oldDdl) {
+    // 已经是新枚举（或写法不同）：确认一下，避免静默跳过
+    if (!/archived/.test(oldDdl)) throw new Error('v17: 未能定位 status 的 CHECK 枚举')
+    return
+  }
+
+  // 收集索引定义（DROP TABLE 会连带删掉它们）
+  const indexes = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'memory' AND sql IS NOT NULL")
+    .all()
+    .map((r) => String(r.sql))
+
+  const cols = db.prepare('PRAGMA table_info(memory)').all().map((c) => c.name)
+  const colList = cols.map((c) => `"${c}"`).join(', ')
+
+  const newDdl = patched.replace(/^CREATE TABLE\s+(IF NOT EXISTS\s+)?"?memory"?/i, 'CREATE TABLE memory_v17')
+  if (!/memory_v17/.test(newDdl)) throw new Error('v17: 无法改写建表语句的表名')
+
+  db.exec('PRAGMA foreign_keys = OFF')
+  try {
+    db.exec(newDdl)
+    db.exec(`INSERT INTO memory_v17 (${colList}) SELECT ${colList} FROM memory`)
+    db.exec('DROP TABLE memory')
+    db.exec('ALTER TABLE memory_v17 RENAME TO memory')
+    for (const idx of indexes) {
+      try { db.exec(idx) } catch { /* 索引已存在或依赖已删除对象时忽略 */ }
+    }
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON')
+  }
+}
+
+/**
+ * v18：文件层与 observation 层用**两个独立游标**。
+ *
+ * 为什么必须分开：L0（会话原文文件 + chunk 索引）**不需要模型**，
+ * 而 observation 抽取需要。原先两者共用一个游标，于是"没配模型"时
+ * 整个 captureDelta 直接 return，文件层永远不写——
+ * 线上 doc=1 / chunk=5 就是这么来的（而 +7.2 的会话扩展就建立在 chunk 上）。
+ *
+ * 现在：last_l0_n 记录"原文写到第几条"，last_capture_n 记录"抽到第几条"。
+ * 没配模型时只推进前者。老库升级时把两个游标对齐到同一个位置，避免重复写。
+ */
+const V18_L0_CURSOR_SQL = `
+ALTER TABLE session_cursor ADD COLUMN last_l0_n INTEGER NOT NULL DEFAULT 0;
+UPDATE session_cursor SET last_l0_n = last_capture_n WHERE last_l0_n = 0 AND last_capture_n > 0;
+`
+
 export const MIGRATIONS = Object.freeze([
   { version: 1, name: '001_init', sql: V1_SQL },
   { version: 2, name: '002_sparse', sql: V2_SPARSE_SQL },
@@ -528,6 +640,10 @@ export const MIGRATIONS = Object.freeze([
   { version: 12, name: '012_cue', sql: V12_CUE_SQL },
   { version: 13, name: '013_edge_supersedes', sql: V13_EDGE_SUPERSEDES_SQL },
   { version: 14, name: '014_derived_from', sql: V14_DERIVED_FROM_SQL },
+  { version: 15, name: '015_value_history', sql: V15_VALUE_HISTORY_SQL },
+  { version: 16, name: '016_drop_cue', sql: V16_DROP_CUE_SQL },
+  { version: 17, name: '017_archived_status', run: migrateV17ArchivedStatus },
+  { version: 18, name: '018_l0_cursor', sql: V18_L0_CURSOR_SQL },
 ])
 
 // PRAGMA user_version 只能拼字面量，先保证版本号是可安全插值的整数。

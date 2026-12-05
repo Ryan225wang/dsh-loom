@@ -27,7 +27,7 @@ import { searchVectors, upsertVector } from './index/dense.js'
 import { searchSparse, upsertSparse } from './index/sparse.js'
 import { rrf } from './retrieve/fuse.js'
 import { recordEvent, strengthsFor, sweepDormant } from './lifecycle/events.js'
-import { linkEntities, queryEntities, searchByEntity, searchByEntity2Hop } from './index/entity.js'
+import { linkEntities, queryEntities, searchByEntity } from './index/entity.js'
 import {
   upsertChunkFts, removeChunkFts, upsertChunkVector,
   searchChunksFts, searchChunksVector, pendingChunks, chunkFtsText,
@@ -35,6 +35,10 @@ import {
 import { expand } from './retrieve/expand.js'
 import { rank, admit, mmr, pruneWeakSparse } from './retrieve/rank.js'
 import { tier, budgetFor } from './assemble/budget.js'
+import { buildJudgePrompt, parseJudgeResponse, applyJudgements } from './retrieve/rejudge.js'
+import { selectPreferences, renderPreferences } from './lifecycle/preference.js'
+import { looksLikeActionIntent, rankLessons, rankLessonsByVector, renderLessons, selectLessons } from './lifecycle/lesson.js'
+import { historyTextFor } from './lifecycle/values.js'
 import { render } from './assemble/render.js'
 import { writeMemory } from './lifecycle/write.js'
 import { sweep } from './lifecycle/decay.js'
@@ -49,6 +53,7 @@ import * as audit from './governance/audit.js'
 import { createTools } from './surface/tools.js'
 import { createCommands } from './surface/commands.js'
 import { createEmbedder } from './embed/provider.js'
+import { embedUnavailableReason } from './embed/fallback.js'
 import { K, toBrief, embedInputFor, makeRow, jsonSafe } from './core.js'
 
 export const name = 'dsh-loom'
@@ -119,7 +124,7 @@ export function apply(ctx, rawConfig) {
   ctx.logger?.info?.(`[loom] db=${file} vec=${vecEnabled(db)} trusted=${trusted}`)
   ctx.effect?.(() => () => { try { db.close() } catch {} })
 
-  // ---- 嵌入运行时（懒加载，默认 off）----
+  // ---- 嵌入运行时（懒加载）----
   const embedder = createEmbedder(config)
   let loading = null
   /** 触发一次加载（幂等、不等待）。 */
@@ -134,6 +139,10 @@ export function apply(ctx, rawConfig) {
     if (budgetMs <= 0) return null
     return Promise.race([loading, sleep(budgetMs)])
   }
+
+  // 插件加载即后台预热：首个查询不必再吃 5~6 秒的模型加载。
+  // 用 setTimeout(0) 让出加载阶段，不拖慢插件启动。
+  setTimeout(() => { try { ensureModel(0) } catch { /* 预热失败不影响使用 */ } }, 0).unref?.()
 
   /** 交互路径：能等就等一小会儿，等不到就用当前状态（词法）。 */
   async function readyEmbedder(budgetMs = K.EMBED_TIMEOUT_MS) {
@@ -217,6 +226,53 @@ export function apply(ctx, rawConfig) {
     return out
   }
 
+  /**
+   * 读时重判：一次模型调用，对候批量给出 needed / superseded 两个概率。
+   * 任何一步失败都返回 null（调用方保持原排序）——判分不能拖垮检索。
+   */
+  async function rejudgeCandidates(query, cands) {
+    const llm = ctx.get?.('llm') ?? ctx.llm
+    if (!llm || typeof llm.stream !== 'function') return null
+    // provider/model：先看重判专用配置，留空回退到抽取配置（同一个便宜模型即可）
+    const provider = config.rejudgeProvider || config.observeProvider
+    const model = config.rejudgeModel || config.observeModel
+    if (!provider || !model) return null   // 不猜路由：没配就跳过
+
+    const req = buildJudgePrompt(query, cands.map((c) => ({
+      title: c.row?.title,
+      text: c.row?.text,
+    })), { max: cands.length, itemChars: 300 })
+
+    const ac = new AbortController()
+    const timer = setTimeout(() => ac.abort(), K.REJUDGE_TIMEOUT_MS)
+    timer.unref?.()
+    const parts = []
+    try {
+      for await (const chunk of llm.stream({
+        provider, model,
+        system: req.system,
+        messages: [{ role: 'user', content: [{ type: 'text', text: req.user }] }],
+        temperature: 0,
+        maxTokens: 1200,
+        purpose: 'loom-rejudge',
+        signal: ac.signal,
+      })) {
+        if (chunk?.type === 'text-delta') parts.push(chunk.text)
+      }
+    } catch {
+      return null
+    } finally {
+      clearTimeout(timer)
+    }
+    const judgements = parseJudgeResponse(parts.join(''), req.count)
+    // 一条都没判出来就当失败
+    if (!judgements.some(Boolean)) return null
+    return applyJudgements(cands, judgements, {
+      wNeeded: K.REJUDGE_W_NEEDED,
+      wSuperseded: K.REJUDGE_W_SUPERSEDED,
+    })
+  }
+
   // ---- 三通道召回 → RRF → 边扩展 → 过滤排序 ----
   async function retrieve(q, { includeSuperseded = false, seen = new Set(), limit = K.L2_MAX_ITEMS } = {}) {
     const exactHits = dedupeById([
@@ -244,24 +300,22 @@ export function apply(ctx, rawConfig) {
       }
     }
 
-    // 实体锚定通道：问题里的实体 → 挂在它下面的记忆。
-    // 这是多跳的主要抓手——同一实体的不同方面往往就是那两段证据。
-    try {
-      const eids = queryEntities(db, q.text)
-      if (eids.length) {
-        // 二跳：先用实体锚定，再通过"共同实体"扩一跳（第二跳衰减 0.5）
-        // 默认只取前 3 条：实测给满 30 条会拖累多跳 2.7 分（RRF 只认排名，噪声被摊到每个位）
-        const raw = K.HOP2_DECAY > 0
-          ? searchByEntity2Hop(db, eids, K.OVERSAMPLE.entity, {
-              decay: K.HOP2_DECAY, maxSeeds: K.HOP2_MAX_SEEDS, maxEntities: K.HOP2_MAX_ENTITIES,
-            })
-          : searchByEntity(db, eids, K.OVERSAMPLE.entity)
-        const hits = raw.slice(0, K.ENTITY_MAX_HITS)
-        if (hits.length) {
-          channels.push({ name: 'entity', hits: hits.map((h, i) => ({ id: h.id, rank: i + 1 })) })
+    // 实体锚定通道：**默认关闭**（K.ENTITY_CHANNEL=false）。
+    // 关闭依据：A/B 实测 −2.7，等上下文下仍 −1.4，且证据覆盖完全相同；
+    // 它每次检索要跑 7 条 SQL，收益却是负的。二跳分支（HOP2_DECAY=0）一并删除。
+    // 写入侧的实体关联保留，将来做实体消解/线索归并还能用。
+    if (K.ENTITY_CHANNEL) {
+      try {
+        const eids = queryEntities(db, q.text)
+        if (eids.length) {
+          const raw = searchByEntity(db, eids, K.OVERSAMPLE.entity)
+          const hits = raw.slice(0, K.ENTITY_MAX_HITS)
+          if (hits.length) {
+            channels.push({ name: 'entity', hits: hits.map((h, i) => ({ id: h.id, rank: i + 1 })) })
+          }
         }
-      }
-    } catch { /* 实体通道失败不影响其他通道 */ }
+      } catch { /* 实体通道失败不影响其他通道 */ }
+    }
 
     // chunk 通道：**不进 RRF**。
     // 原因：rank() 只认 memory 行，chunk:<id> 会被当成脏索引丢掉——
@@ -284,10 +338,28 @@ export function apply(ctx, rawConfig) {
       seen,
       now: Date.now(),
     })
+    // ---- 读时重判（可选，默认关闭）----
+    // 写入时的 supersede 只判"那一刻"；一条记录是否过时、是否与当前问题相关，
+    // 取决于现在问的是什么。这里对前 N 个候选批量问两个问题（要不要用 / 是否已过时），
+    // **一次调用**，超时或失败都用原始排序。
+    let rankedFinal = ranked
+    const rejudgeOn = config.rejudge ?? K.REJUDGE
+    const rejudgeMax = Math.max(1, Math.min(Number(config.rejudgeMax ?? K.REJUDGE_MAX) || K.REJUDGE_MAX, 32))
+    if (rejudgeOn && ranked.length >= K.REJUDGE_MIN_CANDIDATES) {
+      try {
+        const judged = await rejudgeCandidates(q.text, ranked.slice(0, rejudgeMax))
+        if (judged) {
+          rankedFinal = [...judged, ...ranked.slice(rejudgeMax)]
+          rankedFinal.sort((a, b) => Number(b.final ?? b.score ?? 0) - Number(a.final ?? a.score ?? 0))
+        }
+      } catch (err) {
+        ctx.logger?.warn?.(`[loom] rejudge failed: ${err?.message ?? err}`)
+      }
+    }
     return {
-      ranked,
-      admitted: admit(ranked, searchStrong(db, q.ftsQuery, 1).length),
-      picked: mmr(ranked, Math.max(1, Math.min(limit, K.L2_MAX_ITEMS))),
+      ranked: rankedFinal,
+      admitted: admit(rankedFinal, searchStrong(db, q.ftsQuery, 1).length),
+      picked: mmr(rankedFinal, Math.max(1, Math.min(limit, K.L2_MAX_ITEMS))),
       blocks: loadBlocks(chunkHits),
     }
   }
@@ -349,6 +421,10 @@ export function apply(ctx, rawConfig) {
 
   // ---- 能力对象 ----
   const deps = {
+    doctor: () => doctor(),
+    archived: (limit = 20) => repo.listArchived(db, limit),
+    restore: (id) => repo.restoreArchived(db, id),
+    restoreAll: () => repo.restoreAllArchived(db),
     remember: async (input) => {
       // 先补增量：把"上次写入到现在"的对话抽成记忆（未配模型时自动跳过）。
       // 放在前面是因为它要消费游标，失败也只记日志，不挡住本次写入。
@@ -380,7 +456,7 @@ export function apply(ctx, rawConfig) {
         return { ok: false, reason }
       }
       const out = await writeMemory(
-        { db, repo, now: Date.now(), scope: 'global', sessionId: null, probe, sessionWrites: quota },
+        { db, repo, now: Date.now(), scope: 'global', sessionId: null, probe, sessionWrites: quota, cap: config.sessionWriteCap },
         scored,
       )
       if (out.action !== 'noop') {
@@ -765,15 +841,78 @@ export function apply(ctx, rawConfig) {
    *
    * 没配模型时直接跳过——不猜路由、不偷偷花钱。
    */
+  /**
+   * L0：把增量对话写进 append-only 会话文件 + chunk 索引（**不需要模型**）。
+   * 返回写入的节数。这是"会话扩展 +7.2"的原料，之前因为没有模型就整段跳过。
+   */
+  async function writeSessionLayer(turns, from, sessionId, { summarize = true } = {}) {
+    const delta = turns.slice(from)
+    if (!delta.length) return { sections: 0 }
+    try {
+      const plan = planSessionFiles(delta, { sessionId })
+      let sections = 0
+      for (const f of plan.files) {
+        const head = ensureDoc(db, memoryDir, {
+          relPath: f.relPath, kind: 'session', title: `会话 ${f.day}`, sessionId, now: Date.now(),
+        })
+        const docId = head.id
+        for (const sec of f.sections) {
+          const out = appendSection(db, memoryDir, docId, { title: sec.title, body: sec.body, now: Date.now() })
+          sections++
+          try {
+            upsertChunkFts(db, { id: out.chunkId, title: sec.title, summary: null, body: sec.body })
+            if (embedder?.ready()) {
+              embedder.embed([`${sec.title}\n${sec.body.slice(0, 1200)}`])
+                .then((v) => { if (v?.[0]?.dense) upsertChunkVector(db, out.chunkId, v[0].dense) })
+                .catch?.(() => {})
+            }
+          } catch (err) {
+            ctx.logger?.warn?.(`[loom] chunk index failed: ${err?.message ?? err}`)
+          }
+        }
+      }
+      renderIndex(db, memoryDir)
+      return { sections }
+    } catch (err) {
+      ctx.logger?.warn?.(`[loom] L0 write failed: ${err?.message ?? err}`)
+      return { sections: 0, error: String(err?.message ?? err) }
+    }
+  }
+
   async function captureDelta() {
-    if (!config.observeProvider || !config.observeModel) return { skipped: 'no-model' }
     const sid = activeSessionId
-    if (!sid) return { skipped: 'no-session' }
+    const hasModel = Boolean(config.observeProvider && config.observeModel)
+    // 两个条件同时不满足时，优先报"未配置模型"——那是用户唯一能动手修的事。
+    if (!sid) return { skipped: hasModel ? 'no-session' : 'no-model' }
     const turns = states.get(sid)?.transcript ?? []
-    const cur = db.prepare('SELECT last_capture_n FROM session_cursor WHERE session_id = ?').get(sid)
+    const cur = db.prepare('SELECT last_capture_n, last_l0_n FROM session_cursor WHERE session_id = ?').get(sid)
     const from = Number(cur?.last_capture_n ?? 0)
+    const l0From = Number(cur?.last_l0_n ?? 0)
+
+    // ---- L0（不需要模型）：只要能凑够最小轮数就写 ----
+    let l0 = { sections: 0 }
+    if (turns.length - l0From >= K.CAPTURE_MIN_TURNS) {
+      l0 = await writeSessionLayer(turns, l0From, sid)
+      try {
+        db.prepare(
+          `INSERT INTO session_cursor(session_id, last_capture_at, last_capture_n, last_l0_n, updated_at)
+           VALUES(?,?,?,?,?)
+           ON CONFLICT(session_id) DO UPDATE SET
+             last_capture_at = excluded.last_capture_at,
+             last_l0_n       = excluded.last_l0_n,
+             updated_at      = excluded.updated_at`,
+        ).run(sid, Date.now(), from, turns.length, Date.now())
+      } catch (err) {
+        ctx.logger?.warn?.(`[loom] L0 cursor failed: ${err?.message ?? err}`)
+      }
+    }
+
+    // ---- observation（需要模型）：没配就只报告 L0 的结果 ----
+    if (!hasModel) {
+      return { skipped: 'no-model', l0: l0.sections ?? 0 }
+    }
     if (turns.length - from < K.CAPTURE_MIN_TURNS) {
-      return { skipped: 'too-small', pending: turns.length - from }
+      return { skipped: 'too-small', pending: turns.length - from, l0: l0.sections ?? 0 }
     }
     const delta = turns.slice(from)
     // 事件日期取增量首条消息的时间（first-seen 近似）。
@@ -783,6 +922,11 @@ export function apply(ctx, rawConfig) {
       when,
       turns: delta.map((t, i) => ({ diaId: `c${from + i + 1}`, speaker: t.speaker, text: t.text })),
     }
+    // 补节摘要（索引键）：放在这里而不是 writeSessionLayer 里——
+    // chunk 可能是 pre-step 的轮中刷新写的（那时不调模型），
+    // 摘要必须由 capture 统一补，否则那些节永远没有索引键。
+    summarizePendingSections(10).catch?.(() => {})
+
     const res = await extractObservations(callObserveModel, session)
     if (!res.ok) return { skipped: res.reason }
 
@@ -796,39 +940,6 @@ export function apply(ctx, rawConfig) {
       if (score < K.SCORE_THRESHOLD) continue
       accepted.push({ ...item, score, scoreSource: 'heuristic' })
     }
-    // L0：原始对话增量写进 append-only 的会话文件（唯一真相，零 LLM）。
-    // 切分按"用户发言"分节、按行数/节数滚动换文件（见 lifecycle/segment.js）。
-    try {
-      const plan = planSessionFiles(delta, { sessionId: sid })
-      for (const f of plan.files) {
-        const head = ensureDoc(db, memoryDir, {
-          relPath: f.relPath, kind: 'session', title: `会话 ${f.day}`, sessionId: sid, now: Date.now(),
-        })
-        // 续写：该文件已存在则从下一个 ordinal 继续，不重排已有行
-        let docId = head.id
-        for (const sec of f.sections) {
-          const out = appendSection(db, memoryDir, docId, { title: sec.title, body: sec.body, now: Date.now() })
-          // chunk 进索引：否则文件层只写不读，检索永远返回不到它
-          try {
-            upsertChunkFts(db, { id: out.chunkId, title: sec.title, summary: null, body: sec.body })
-            if (embedder) {
-              embedder.embed([`${sec.title}\n${sec.body.slice(0, 1200)}`])
-                .then((v) => { if (v?.[0]?.dense) upsertChunkVector(db, out.chunkId, v[0].dense) })
-                .catch?.(() => {})
-            }
-          } catch (err) {
-            ctx.logger?.warn?.(`[loom] chunk index failed: ${err?.message ?? err}`)
-          }
-        }
-      }
-      // 索引页是派生物：整体重写，不碰正文文件
-      renderIndex(db, memoryDir)
-      // 补节摘要（索引键）：失败不影响主流程
-      summarizePendingSections(10).catch?.(() => {})
-    } catch (err) {
-      ctx.logger?.warn?.(`[loom] L0 write failed: ${err?.message ?? err}`)
-    }
-
     if (accepted.length) await writeObservations(accepted, { sessionId: sid, when })
 
     db.prepare(
@@ -840,7 +951,7 @@ export function apply(ctx, rawConfig) {
          updated_at      = excluded.updated_at`,
     ).run(sid, Date.now(), turns.length, Date.now())
 
-    return { consumed: delta.length, written: accepted.length, dropped: res.items.length - accepted.length }
+    return { consumed: delta.length, written: accepted.length, dropped: res.items.length - accepted.length, l0: l0.sections ?? 0 }
   }
 
   /**
@@ -999,7 +1110,7 @@ export function apply(ctx, rawConfig) {
     try { sweepDormant(db, { limit: 300 }) } catch (err) {
       ctx.logger?.warn?.(`[loom] dormant sweep failed: ${err?.message ?? err}`)
     }
-    backfillPending().catch?.((err) =>
+    drainBackfill().catch?.((err) =>
       ctx.logger?.warn?.(`[loom] backfill failed: ${err?.message ?? err}`),
     )
     // 实体层自愈：历史/导入的行没有 memory_entity，这里补
@@ -1043,8 +1154,17 @@ export function apply(ctx, rawConfig) {
    */
   async function backfillPending(limit = 50) {
     if (!embedder) return { indexed: 0, reason: 'no-embedder' }
-    await readyEmbedder(5000)
-    if (!embedder.ready()) return { indexed: 0, reason: 'not-ready' }
+    // 回填是后台任务，可以等很久：DML 首次加载实测 4.1s，而原来的 5s 预算
+    // 在冷启动 + 其他初始化并行时经常踩线，于是整轮被跳过（表现为"开了后端也检索不到老记忆"）。
+    const budget = Number(process.env.LOOM_EMBED_LOAD_TIMEOUT_MS ?? 0) > 0
+      ? Number(process.env.LOOM_EMBED_LOAD_TIMEOUT_MS)
+      : 20_000
+    await readyEmbedder(budget)
+    if (!embedder.ready()) {
+      const why = embedUnavailableReason(config)
+      ctx.logger?.warn?.(`[loom] backfill 跳过：embedder 未就绪（等 ${budget}ms；原因 ${why}）`)
+      return { indexed: 0, reason: 'not-ready', why }
+    }
     const rows = db
       .prepare("SELECT * FROM memory WHERE embed_state = 'pending' AND status = 'active' LIMIT ?")
       .all(limit)
@@ -1084,6 +1204,56 @@ export function apply(ctx, rawConfig) {
     return { indexed }
   }
 
+  /**
+   * 后台回填循环：把 embed_state='pending' 的行一次性补完。
+   *
+   * 为什么需要：回填原本只在 agent/created 触发一次（且单轮上限 50），
+   * 于是"插件启动时库里已有数据"或"积压超过 50 条"的场景永远补不完，
+   * 表现为向量通道静默失效——而用户看到的只是"检索不准"。
+   */
+  async function drainBackfill(maxRounds = 40, perRound = 50) {
+    let total = 0
+    for (let i = 0; i < maxRounds; i++) {
+      let r
+      try {
+        r = await backfillPending(perRound)
+      } catch (err) {
+        ctx.logger?.warn?.(`[loom] drainBackfill 失败: ${err?.message ?? err}`)
+        break
+      }
+      if (!r || r.reason) break           // 没 embedder / 未就绪：直接放弃，不空转
+      total += r.indexed ?? 0
+      if ((r.indexed ?? 0) < perRound) break
+      await sleep(50)
+    }
+    if (total) ctx.logger?.info?.(`[loom] 启动回填完成：${total} 条`)
+    return { indexed: total }
+  }
+
+  // 启动即回填：不依赖"新开一个会话"这个时机。
+  // 注意是后台跑（setTimeout 0），不阻塞插件加载。
+  setTimeout(() => {
+    drainBackfill().catch?.((err) => ctx.logger?.warn?.(`[loom] 启动回填异常: ${err?.message ?? err}`))
+  }, 0).unref?.()
+
+  /** 体检：把"向量通道到底在不在工作"变成可查询的事实。 */
+  function doctor() {
+    const count = (sql, ...args) => {
+      try { return Number(db.prepare(sql).get(...args)?.c ?? 0) } catch { return -1 }
+    }
+    return {
+      embedBackend: config.embedBackend,
+      embedModelPath: config.embedModelPath || '(default)',
+      ready: !!embedder?.ready?.(),
+      reason: embedder?.ready?.() ? null : embedUnavailableReason(config),
+      vecTable: vecEnabled(db),
+      memories: count("SELECT count(*) c FROM memory WHERE status = 'active'"),
+      pending: count("SELECT count(*) c FROM memory WHERE embed_state = 'pending' AND status = 'active'"),
+      vectors: count('SELECT count(*) c FROM memory_vec'),
+      sparse: count('SELECT count(DISTINCT memory_id) c FROM sparse_term'),
+    }
+  }
+
   // ---- 首轮 L1 + 条件 L2 ----
   ctx.on('agent/pre-step', async (payload, next) => {
     const { agent, messages } = payload
@@ -1091,6 +1261,37 @@ export function apply(ctx, rawConfig) {
     const st = stateOf(agent)
     const decision = await next()
     if (decision?.kind === 'enter') rememberTranscript(st, decision.messages)
+    // ★ 会话进行中就落盘：以前 L0 只在 memory_remember / /memory capture 时写，
+    //   于是"用户从不调 remember"的会话，原文永远不会写进文件层（chunk 也就永远为空）。
+    //   这里按轮数节流触发（够 CAPTURE_MIN_TURNS 才写），不阻塞当前轮。
+    if (activeSessionId) {
+      try {
+        const turns = st.transcript ?? []
+        if (turns.length >= K.CAPTURE_MIN_TURNS) {
+          const cur = db.prepare('SELECT last_l0_n, last_capture_n FROM session_cursor WHERE session_id = ?').get(activeSessionId)
+          const done = Number(cur?.last_l0_n ?? 0)
+          if (turns.length - done >= K.CAPTURE_MIN_TURNS && !st.l0Busy) {
+            st.l0Busy = true
+            try {
+              // 同步等它完成：只写本地文件 + FTS，不调模型（summarize:false），
+              // 等待的代价远小于"异步竞态让行为不可复现"。
+              const r = await writeSessionLayer(turns, done, activeSessionId, { summarize: false })
+              if (r?.sections) {
+                db.prepare(
+                  `INSERT INTO session_cursor(session_id, last_capture_at, last_capture_n, last_l0_n, updated_at)
+                   VALUES(?,?,?,?,?)
+                   ON CONFLICT(session_id) DO UPDATE SET last_l0_n = excluded.last_l0_n, updated_at = excluded.updated_at`,
+                ).run(activeSessionId, Date.now(), Number(cur?.last_capture_n ?? 0), turns.length, Date.now())
+              }
+            } catch (err) {
+              ctx.logger?.warn?.(`[loom] L0 flush failed: ${err?.message ?? err}`)
+            } finally {
+              st.l0Busy = false
+            }
+          }
+        }
+      } catch { /* 落盘失败不影响本轮对话 */ }
+    }
     if (!config.autoInject) return decision
     if (!trusted) return decision          // 信任门：来源未确认的库不注入
     if (!decision || decision.kind !== 'enter') return decision
@@ -1127,10 +1328,84 @@ export function apply(ctx, rawConfig) {
       }
     }
 
-    if (!l1.length && !l2.length && !blocks.length) return decision
+    // 独立偏好层：偏好不参与打分竞争，单独一块常驻（固定小预算）。
+    // 理由：问"推荐个酒店"时，"用户喜欢高层"在词法上完全匹配不上——
+    // 靠检索命中偏好是撞运气，常驻才是设计。
+    let prefText = ''
+    try {
+      const prefs = selectPreferences(db, { max: K.PREF_MAX_ITEMS })
+      prefText = renderPreferences(prefs, K.PREF_CHARS)
+    } catch { /* 偏好取不到不影响其他 */ }
+
+    // 教训强触发：不靠检索命中，靠"用户是不是要动手"。
+    // 事实是"问到了才需要"，教训是"做之前就该看到"——上一次踩过的坑，
+    // 这次往往不会用坑的名字来提问。
+    let lessonText = ''
+    try {
+      const lastUser = [...(messages || [])].reverse().find((m) => m?.role === 'user')
+      const said = typeof lastUser?.content === 'string'
+        ? lastUser.content
+        : (Array.isArray(lastUser?.content) ? lastUser.content.map((b) => b?.text ?? '').join(' ') : '')
+      const actionish = looksLikeActionIntent(said)
+      const want = actionish ? K.LESSON_MAX_ITEMS_ACTION : K.LESSON_MAX_ITEMS
+      const pool = selectLessons(db, { max: 60, minScore: K.LESSON_MIN_SCORE })
+      // 首选语义匹配（用户不说坑的名字时，词法必然失效——实测 33% vs 47%）；
+      // 拿不到向量就退回"弱相关 + 价值"。
+      let lessons = []
+      try {
+        if (embedder?.ready() && said) {
+          const e = await embed1(embedder, said, K.EMBED_TIMEOUT_MS)
+          if (e?.dense) {
+            const missing = pool.filter((r) => !lessonCache.has(r.id))
+            for (let i = 0; i < missing.length; i += 32) {
+              const slice = missing.slice(i, i + 32)
+              const vecs = await embedder.embed(slice.map((r) => `${r.title ?? ''}\n${r.text ?? ''}`))
+              for (let j = 0; j < slice.length; j++) {
+                const v = vecs[j]?.dense
+                if (v) lessonCache.set(slice[j].id, Float32Array.from(v))
+              }
+            }
+            lessons = rankLessonsByVector(pool, e.dense, lessonCache, { max: want })
+          }
+        }
+      } catch { /* 语义匹配失败就走下面的兜底 */ }
+      if (!lessons.length) lessons = rankLessons(pool, said, { max: want })
+      lessonText = renderLessons(lessons, K.LESSON_CHARS)
+    } catch { /* 教训取不到不影响其他 */ }
+
+    // 值历史：回答"以前是多少、什么时候变的"——只有 valid_to 答不出来。
+    let historyText = ''
+    try {
+      const lines = []
+      const seenKeys = new Set()
+      for (const it of l2) {
+        const row = repo.getMemory?.(db, it.id)
+        const key = row?.value_key
+        // 同一属性线只渲染一次：两条命中行往往属于同一条线，
+        // 不去重就会把同一条历史重复贴两遍（实测出现过）。
+        if (key && seenKeys.has(key)) continue
+        const h = row ? historyTextFor(db, row, K.VALUE_HISTORY_MAX, K.VALUE_HISTORY_CHARS) : ''
+        if (h) { if (key) seenKeys.add(key); lines.push(`· ${h}`) }
+      }
+      historyText = lines.join('\n')
+    } catch { /* 值历史失败不影响注入 */ }
+
+    if (!l1.length && !l2.length && !blocks.length && !prefText && !lessonText) return decision
 
     const budget = budgetFor(tier(0.4))
     let text = render({ l1, l2, budget, conflicts: [] })
+    // 注入块始终以【记忆】开头（既有契约，别的地方按这个贴标签）。
+    // 偏好是"背景"，放在记忆行之前；值历史是"补充"，放在之后。
+    const memoryHeader = '【记忆】'
+    if (text.startsWith(memoryHeader)) {
+      const body = text.slice(memoryHeader.length)
+      // 顺序：偏好（背景）→ 教训（防错）→ 事实（证据）。教训在事实之前，
+      // 因为它的作用是"动手前先看一眼"，不是"回答时的补充材料"。
+      text = `${memoryHeader}${prefText ? `\n（偏好）${prefText}` : ''}${lessonText ? `\n（教训·动手前先看）${lessonText}` : ''}${body}`
+    } else if (prefText) {
+      text = `${memoryHeader}\n（偏好）${prefText}${text ? `\n\n${text}` : ''}`
+    }
+    if (historyText) text += `\n\n【值历史】\n${historyText}`
     // 原文块：给 reader 补上事实层削掉的指代、时间、跨话题桥接。
     // 块按行号读回，带文件名里的绝对日期；总字符有硬上限（多给反而降分）。
     if (blocks.length) {

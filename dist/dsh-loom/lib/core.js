@@ -24,6 +24,14 @@ export const K = {
    * 原因：RRF 只认排名，给 30 条等于把噪声摊到每个位上；而在人物对话语料里
    * "Caroline" 这类实体几乎人人沾，没有区分度。所以只留前 3 条，宁缺毋滥。
    */
+  /**
+   * 实体通道开关。默认关闭。
+   * 依据：A/B 实测 −2.7（等上下文下仍 −1.4，证据覆盖完全相同），
+   * 也就是说这条通道每次都花 7 条 SQL 却带来负收益。
+   * 写入侧（linkEntities）保留：线上已有 3095 个实体 / 6740 条关联，
+   * 将来做实体消解或线索归并还能用。
+   */
+  ENTITY_CHANNEL: false,
   ENTITY_MAX_HITS: 3,
   /**
    * 原文块注入：块负责覆盖（指代/时间/多事实），事实负责精度。
@@ -130,7 +138,6 @@ export const K = {
   // 相似到什么程度就归并（不再另起一条）。0.95 只抓近重复，0.88 才叫相似。
   MERGE_S: 0.88,
   /** 超过这个相似度视为"同一件事说得更全"，直接归并而不是取代。 */
-  NEAR_DUP_S: 0.95,
   /** 归并时给既有记忆加的权重（同一件事被反复提到，本身就是价值信号）。 */
   MERGE_BOOST: 0.05,
   /** 只建 related 边、不归并时的轻加成。 */
@@ -167,6 +174,44 @@ export const K = {
    * 定位也要说清：它是**垃圾过滤**，不是价值排序（实测通过率 100%，排不出高低）。
    */
   SCORE_THRESHOLD: 0.30,
+
+  /**
+   * 读时重判（借自 Mnemon 的 System 1 / System 2 分工）。
+   *
+   * 为什么要在读时再判一次：写入时的 supersede 只判"那一刻"，
+   * 而一条记录是否过时、是否与当前问题相关，取决于**现在问的是什么**。
+   * 这里对候选批量做两个判定（要不要用 / 是否已过时），只调一次模型。
+   *
+   * 成本纪律：默认关闭。开启后单次最多判 12 条、超时 4 秒、失败静默回落。
+   */
+  REJUDGE: false,
+  REJUDGE_MAX: 12,
+  REJUDGE_TIMEOUT_MS: 4000,
+  REJUDGE_MIN_CANDIDATES: 3,
+  /** 概率对总分的影响权重：needed 加分、superseded 扣分。 */
+  REJUDGE_W_NEEDED: 0.45,
+  REJUDGE_W_SUPERSEDED: 0.35,
+
+  /** 独立偏好层：偏好不再混在事实里，单独一块常驻注入。 */
+  PREF_MAX_ITEMS: 3,
+  PREF_CHARS: 420,
+
+  /**
+   * 教训强触发：教训不是"问到了才需要"，而是"动手前就该看到"。
+   * 默认给 1 条；用户这句话带动作意图（安装/部署/改/删…）时给 3 条。
+   */
+  // 实测（15 条真实教训、请求不含关键词）：
+  //   top-1 60% / top-3 67% / top-5 80%——语义匹配的收益随条数上升，
+  //   而每条约 30 tok，所以「动手时多给、平时少给」是这笔账的最优解。
+  LESSON_MAX_ITEMS: 2,
+  LESSON_MAX_ITEMS_ACTION: 5,
+  LESSON_CHARS: 360,
+  /** 低于这个价值的教训不进强触发通道（宁可不说，也别刷屏）。 */
+  LESSON_MIN_SCORE: 0.35,
+
+  /** 值历史：facts 的 key · attribute 时间线，回答"以前是多少、什么时候变的"。 */
+  VALUE_HISTORY_MAX: 6,
+  VALUE_HISTORY_CHARS: 240,
   /** 启发式评分的基准分：什么都不加就低于阈值，只有明确信号才抬起来。 */
   SCORE_BASE: 0.33,
   /** 每次命中加多少分（对数递减，避免刷分）。 */
@@ -183,7 +228,46 @@ export const K = {
   IDLE_RELEASE_MS: 600_000,
 }
 
+import { collectFromInput } from './store/fields.js'
+
 export const CATEGORIES = ['user', 'fact', 'lesson', 'topic']
+
+/**
+ * 偏好语句的判定。
+ *
+ * 为什么不加 category：`memory.category` 有 CHECK 约束，加值必须重建表——
+ * 本项目已经为这条吃过两次亏（v13 的 supersedes、v14 的 derived_from）。
+ * 偏好是**正交维度**（一条 fact 也可以是偏好），用一个布尔列更稳。
+ */
+export function looksLikePreference(input = {}) {
+  // 教训有自己的强触发通道，**不能**再进偏好块——
+  // 否则"必须做 bigram"这种教训会以偏好身份常驻，占掉偏好的预算（实测已发生）。
+  if (input.category === 'lesson') return false
+  // 显式声明优先，且**先于**"文本为空就返回 false"——
+  // 否则 directive:true 在空文本上会被判成 false，与契约不符（QA 的 BUG-5）。
+  if (input.directive === true) return true
+  const text = String(input.text ?? '')
+  const title = String(input.title ?? '')
+  const hay = `${title}\n${text}`
+  if (!hay.trim()) return false
+  // 中文偏好/指令句式
+  if (/(我(更)?(喜欢|偏好|习惯|希望|要求)|不要|别用|必须|务必|以后都|一律|默认用|只用|只能用)/.test(hay)) return true
+  // 英文偏好/指令句式
+  if (/\b(i prefer|i like|i want you to|always use|never use|don't ever|please always|from now on)\b/i.test(hay)) return true
+  return false
+}
+
+/**
+ * 从一条记忆推断"值历史"的键（`thing · attribute`）。
+ * 只认显式 valueKey；没有就返回空——**不猜**，猜错的键会污染整条值线。
+ */
+export function valueKeyOf(input = {}) {
+  const raw = input.valueKey ?? input.value_key
+  if (typeof raw !== 'string') return ''
+  const key = raw.trim().replace(/\s+/g, ' ')
+  if (!key || key.length > 60) return ''
+  return key
+}
 export const KINDS = ['note', 'digest', 'observation']
 export const STATUSES = ['active', 'superseded', 'expired', 'deleted']
 // supersedes：非破坏性版本链。旧记忆不删，只标"被谁取代"，
@@ -384,7 +468,12 @@ export function makeRow(input, { scope, now = Date.now(), sourceKind = 'tool', s
   if (!text) throw new Error('text required')
   const explicit = Array.isArray(input.keywords) ? input.keywords.filter(Boolean) : []
   const derived = extractKeywords(`${title} ${text}`)
+  // ★ 先把**声明里的所有列**从输入收集进来（含 aliases），再用派生值覆盖。
+  //   以前这里是一份手写行字面量（第四处白名单），往 MEMORY_FIELDS 加列不会生效：
+  //   QA 实测 stale_reason / captured_until / stage 都被静默丢掉。
+  const collected = collectFromInput(input)
   const row = {
+    ...collected,
     id: input.id ?? newId(now),
     kind,
     category,
@@ -415,6 +504,9 @@ export function makeRow(input, { scope, now = Date.now(), sourceKind = 'tool', s
     pinned: input.pinned ? 1 : 0,
     embed_state: 'pending',
     hash: memoryHash({ kind, category, title, text }),
+    // v15：值历史键与偏好标记（两列都允许为空，老数据不受影响）
+    value_key: input.value_key ?? input.valueKey ?? null,
+    directive: (input.directive ?? (looksLikePreference(input) ? 1 : 0)) ? 1 : 0,
     // observation 专有：说话人、来源对话轮、**专用于 embedding 的文本**
     // embed_text 的作用是把日期喂进向量（LoCoMo 的 --use-date），
     // 而正文保持干净，避免注入时日期出现两次。

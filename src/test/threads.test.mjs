@@ -1,7 +1,7 @@
 // 线索单元（thread）的解析与渲染。
 // 期望值全部写死，不复用被测函数的中间结果。
 import assert from 'node:assert/strict'
-import { parseThreads, renderThread, threadRow } from '../lib/lifecycle/threads.js'
+import { parseThreads, renderThread, threadRow } from '../offline/threads.js'
 
 // --- 1. 正常解析 ---
 {

@@ -21,6 +21,10 @@ const USAGE = [
   '  /memory import <jsonl>  从 JSONL 导入（幂等，按 hash 去重）',
   '  /memory capture         立刻把上次捕获到现在的对话抽成记忆',
   '  /memory trust           信任当前记忆库（仅来源未确认时需要）',
+  '  /memory doctor          体检：向量通道是否在工作、有多少条积压',
+  '  /memory archived [n]    列出隔离区（GC 回收前的暂存区）',
+  '  /memory restore <id>    把一条隔离的记忆恢复为 active',
+  '  /memory restore --all   恢复全部隔离的记忆',
 ].join('\n')
 
 // 必需能力：index.js 一定会提供。`export` 不在此列——它是可选能力，
@@ -145,6 +149,77 @@ async function exportCommand(deps) {
   return output.trim() ? output : '记忆库为空，没有可导出的内容。'
 }
 
+/**
+ * /memory doctor —— 把"向量通道到底在不在工作"变成可查询的事实。
+ * 起因：embedder 加载失败时检索会静默退化为纯词法，用户只感觉到"不准"，
+ * 完全不知道是模型没加载。这个命令就是让这件事可见。
+ */
+async function doctorCommand(deps) {
+  if (typeof deps.doctor !== 'function') return '体检不可用：当前后端没有提供 doctor()。'
+  const d = (await deps.doctor()) ?? {}
+  const ok = d.ready === true
+  const lines = [
+    `向量后端：${d.embedBackend ?? '—'}${ok ? '（已就绪）' : '（**未就绪**）'}`,
+    `模型目录：${d.embedModelPath ?? '—'}`,
+  ]
+  if (!ok && d.reason) lines.push(`未就绪原因：${d.reason}`)
+  lines.push(
+    `记忆 ${d.memories ?? '—'} 条 · 向量 ${d.vectors ?? '—'} 条 · 稀疏 ${d.sparse ?? '—'} 条 · ` +
+    `待编码 **${d.pending ?? '—'}** 条`,
+  )
+  if (Number(d.pending) > 0) {
+    lines.push('待编码 > 0 说明回填没跑完：向量通道对这些条目无效（检索只能用词法）。')
+    lines.push('处理：确认 embedBackend 不是 off、模型目录里有 model.onnx，然后重开会话触发回填。')
+  }
+  if (d.vecTable === false) lines.push('vec0 扩展不可用：向量通道整体关闭（缺 sqlite-vec）。')
+  return lines.join('\n')
+}
+
+/**
+ * /memory archived [n] —— 列隔离区。
+ *
+ * GC 从"硬删"改成"先隔离"之后，隔离区就是用户唯一能救回误伤数据的地方，
+ * 所以必须有一个可见的入口；否则"暂时不可见"和"丢失"没有区别。
+ */
+async function archivedCommand(deps, arg) {
+  if (typeof deps.archived !== 'function') return '隔离区不可用：当前后端没有提供 archived()。'
+  const limit = Math.max(1, Math.min(Number(arg) || 20, 200))
+  const rows = await deps.archived(limit)
+  if (!Array.isArray(rows) || !rows.length) return '隔离区是空的。'
+  const lines = [`隔离区 ${rows.length} 条（按归档时间倒序）：`]
+  rows.forEach((r, i) => {
+    const when = Number(r.valid_to) ? formatDate(r.valid_to) : '----------'
+    lines.push(
+      `${String(i + 1).padStart(2)}. [${r.category ?? '—'}] ${when} ` +
+      `${clip(r.title, TITLE_MAX)} （${r.id}）`,
+    )
+  })
+  lines.push('', '恢复单条：/memory restore <id>　全部恢复：/memory restore --all')
+  return lines.join('\n')
+}
+
+/** /memory restore <id> | --all */
+async function restoreCommand(deps, arg) {
+  if (typeof deps.restore !== 'function') return '恢复不可用：当前后端没有提供 restore()。'
+  const target = String(arg ?? '').trim()
+  if (!target) return '用法：/memory restore <id>　或　/memory restore --all'
+
+  if (target === '--all' || target === 'all') {
+    if (typeof deps.restoreAll !== 'function') return '批量恢复不可用。'
+    const r = await deps.restoreAll()
+    return r?.restored ? `已恢复 ${r.restored} 条隔离记忆。` : '隔离区是空的，没有可恢复的条目。'
+  }
+
+  const r = await deps.restore(target)
+  if (r?.ok) return `已恢复 ${target}（status=active）。`
+  const reason = String(r?.reason ?? '')
+  if (reason === 'not-found') return `未找到记忆：${target}`
+  if (reason.startsWith('not-archived:')) {
+    return `${target} 不在隔离区（当前 status=${reason.split(':')[1]}），无需恢复。`
+  }
+  return `恢复失败：${reason || '未知原因'}`
+}
+
 async function trustCommand(deps) {
   if (typeof deps.trust !== 'function') return '信任操作不可用：当前后端没有提供 trust() 能力。'
   const r = await deps.trust()
@@ -168,10 +243,21 @@ async function importCommand(deps, arg) {
 async function captureCommand(deps) {
   if (typeof deps.capture !== 'function') return '捕获不可用：当前后端没有提供 capture()。'
   const out = await deps.capture()
-  if (out?.skipped === 'no-model') return '未配置抽取模型：请先设置 observeProvider / observeModel。'
-  if (out?.skipped === 'too-small') return `增量还不够大（${out.pending} 轮，门槛 ${K.CAPTURE_MIN_TURNS} 轮）。`
-  if (out?.skipped) return `跳过：${out.skipped}`
-  return `已消费 ${out.consumed} 轮，写入 ${out.written} 条，丢弃 ${out.dropped} 条（低价值）。`
+  // ★ 文件层（L0）与 observation 是两条独立路径：没配模型时原文仍然会写。
+  //   所以这里的提示必须把"写了多少原文"与"为什么没抽事实"分开说。
+  const l0 = Number(out?.l0 ?? 0)
+  const l0Note = l0 > 0 ? `（原文已写入 ${l0} 节）` : ''
+  if (out?.skipped === 'no-model') {
+    return `未配置抽取模型：请先设置 observeProvider / observeModel。${l0Note}`
+  }
+  if (out?.skipped === 'no-session') {
+    return '还没有可捕获的会话上下文（本次对话尚未产生消息）。'
+  }
+  if (out?.skipped === 'too-small') {
+    return `增量还不够大（${out.pending} 轮，门槛 ${K.CAPTURE_MIN_TURNS} 轮）。${l0Note}`
+  }
+  if (out?.skipped) return `跳过：${out.skipped}${l0Note}`
+  return `已消费 ${out.consumed} 轮，写入 ${out.written} 条，丢弃 ${out.dropped} 条（低价值）${l0Note}。`
 }
 
 /**
@@ -256,6 +342,12 @@ export function createCommands(deps) {
           return configCommand(deps, arg)
         case 'trust':
           return trustCommand(deps)
+        case 'doctor':
+          return doctorCommand(deps)
+        case 'archived':
+          return archivedCommand(deps, arg)
+        case 'restore':
+          return restoreCommand(deps, arg)
         case 'help':
         case '?':
           return USAGE

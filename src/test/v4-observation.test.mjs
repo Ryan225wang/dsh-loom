@@ -43,7 +43,7 @@ const tmp = (n) => path.join(dir, n)
   // --- 迁移到 v4 ---
   const up = openDb(file)
   assert.equal(userVersion(up), CODE_SCHEMA_VERSION, '必须迁到当前版本')
-  assert.equal(CODE_SCHEMA_VERSION, 14)
+  assert.ok(CODE_SCHEMA_VERSION >= 15, '代码版本必须至少到 v15（值来自常量，别再硬编码）')
 
   // rowid 必须原样保留（FTS 靠它）
   assert.equal(up.prepare('SELECT rowid FROM memory WHERE id = ?').get('m1').rowid, rid, 'rowid 必须保留')

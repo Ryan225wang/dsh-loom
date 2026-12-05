@@ -67,3 +67,6 @@ COMMIT_MSG.txt
 # Python 缓存
 __pycache__/
 *.pyc
+
+# Mnemon 对照实验的预测/结果产物（可重跑，不入库）
+eval/bench/bench/mnemon/*.json

@@ -18,6 +18,8 @@ const STOP = new Set([
   'there', 'these', 'those', 'when', 'what', 'which', 'while', 'where', 'who',
   'why', 'how', 'all', 'any', 'both', 'each', 'few', 'more', 'most', 'other',
   'some', 'such', 'only', 'own', 'same', 'too', 'very', 'just', 'now',
+  'well', 'yes', 'yeah', 'no', 'ok', 'okay', 'oh', 'hi', 'hello', 'sure', 'really',
+  'i', 'im', 'its', 'also', 'still', 'even', 'much', 'many', 'one', 'two',
 ])
 
 /** 中文虚词/高频词（整词匹配，避免把"的"之类当实体）。 */
@@ -59,6 +61,10 @@ export function extractEntities(text, limit = 12) {
     out.push(name)
   }
 
+  // 0) 说话人前缀："Caroline: ..." / "Melanie said, ..." —— 对话语料里人名永远在句首，
+  //    而下面第 5 条规则会跳过每句第一个词，于是人名一个都抽不到（真机上 3 条记忆只抽出 1 个实体）。
+  for (const m of s.matchAll(/(?:^|\n)\s*([A-Z][a-zA-Z]{1,20})\s*[:：]/g)) push(m[1])
+
   // 1) 引号内
   for (const m of s.matchAll(/[「“"'`]([^「」“”"'`\n]{2,40})[」”"'`]/g)) push(m[1])
 
@@ -83,7 +89,9 @@ export function extractEntities(text, limit = 12) {
   const parts = s.split(/(?<=[.!?。！？\n])\s*/)
   for (const seg of parts) {
     const words = seg.split(/\s+/)
-    for (let i = 1; i < words.length; i++) {
+    // 从 0 开始：句首的专名（"Caroline"）也该抽；是否误抽由 STOP 表把关
+    // （STOP 已包含 what/who/how/the/i/yes/well/so 等最高频句首词）
+    for (let i = 0; i < words.length; i++) {
       const w = words[i].replace(/^[^\w\u4e00-\u9fa5]+|[^\w\u4e00-\u9fa5]+$/g, '')
       if (/^[A-Z][a-zA-Z]{2,}$/.test(w) && !STOP.has(w.toLowerCase())) push(w)
     }

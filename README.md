@@ -2,7 +2,7 @@
 
 **DeepSeek Harness 的跨会话记忆插件** —— 记住事实、更新知识、串起过程、提醒你「这条结论的前提已经变了」。
 
-`v1.0.0` · schema v14 · 39 个测试套件全绿 · MIT · [English](README.en.md)
+`v1.1.0` · schema v18 · 42 个测试套件全绿 · MIT · [English](README.en.md)
 
 ---
 
@@ -28,6 +28,7 @@ dsh-loom 补的是后者：一个**本地、可追溯、会随事实变化更新
 | **项目全景** | 线索按 `part_of` 归到项目下，回答「我有几摊事、各自到哪一步」 | `memory_projects` |
 | **推理失效** | 结论 → 前提的 `derived_from` 边；前提被取代时，结论自动标【需复核】 | 自动（注入时提示） |
 | **可追溯** | 每条记忆带来源会话与行号；注入的原文段来自 append-only 文件 | `memory_read` / `memory_outline` / `memory_open` |
+| **可恢复的回收** | GC 触线先隔离（`archived`），不硬删；随时可查、可恢复 | `/memory archived` · `/memory restore` |
 
 ### 它实际怎么用
 
@@ -180,14 +181,11 @@ cd src && node test/run.mjs
 | 键 | 默认 | 说明 |
 |---|---|---|
 | `enabled` | `true` | 总开关 |
-| `scope` | `both` | `both` / `global` / `project`（全局库与项目库物理分离） |
 | `autoInject` | `true` | 每轮自动注入【记忆】 |
 | `injectMaxItems` | `3` | 注入条数上限 |
-| `injectMaxChars` | `1800` | 注入字符总预算（L1 常驻 600 + L2 条件 800 之外的上限控制） |
-| `embedBackend` | `dml` | `off` / `cpu` / `dml`；`off` = 纯词法 |
+| `embedBackend` | `cpu` | `off` / `cpu` / `dml`（实测本机 cpu 比 dml 快 2.2 倍） |
 | `embedModelPath` | `''` | 模型目录，空则用默认 `~/.dsh/memory/models/bge-m3` |
 | `sessionWriteCap` | `20` | 单会话写入上限 |
-| `gcMaxItems` | `5000` | 库内条目软上限 |
 | `observeOnCompaction` | `false` | 压缩时是否自动抽取 observation |
 | `observeProvider` | `''` | 抽取用 provider（**必须显式给，插件不猜路由**） |
 | `observeModel` | `''` | 抽取用 model |
@@ -233,6 +231,10 @@ cd src && node test/run.mjs
 /memory export|import  # 导出/导入
 /memory pin|forget <id>
 /memory trust
+/memory doctor           # 体检：向量通道是否工作、多少条待编码
+/memory archived [n]     # 列出隔离区（GC 回收前的暂存区）
+/memory restore <id>     # 恢复一条被隔离的记忆
+/memory restore --all    # 恢复全部
 /memory help
 ```
 
@@ -320,6 +322,8 @@ temporal 70.0% · single-user 60.0% · multi-session 41.4% · preference 14.3%
 
 - **全程本地**，不上传任何内容
 - 敏感内容在写入前拦截（密钥 / 私钥 / 身份证 / 卡号 Luhn 校验）
+- 被 GC 回收的记忆先进**隔离区**（`archived`），正文与 id 都不改；`/memory restore` 可恢复
+- GC 每次动作都写审计（`audit(event='gc')`），并先落 JSONL 备份
 - 想彻底清空：删除整个 `~/.dsh/memory/` 目录（先 `/memory export` 备份）
 
 ---
@@ -351,7 +355,7 @@ plugin_manager({ "action": "remove_bundle", "target": "dsh-loom" })
 
 1. **多会话计数弱**（LME 41.4%）：给全量历史反而更差（7%），说明是「数不清」而非「看不到」
 2. **偏好类弱**（LME 14.3%，仅 7 题）：benchmark 期望「复述偏好」，我们给的是「具体推荐」
-3. **不做写入时两跳合成**：多跳靠共享实体锚点，推导留给 reader
+3. **实体通道默认关闭**：A/B 实测 −2.7（负收益）；写入侧关联保留备用
 4. **DSH 早期版本**：bundle 安装的插件在设置页可能取不到 `form`，用 `/memory config` 兜底
 
 ---
@@ -360,13 +364,14 @@ plugin_manager({ "action": "remove_bundle", "target": "dsh-loom" })
 
 ```
 src/lib/            插件源码
-  store/            SQLite（schema v14，13 次迁移）
+  store/            SQLite（schema v18，17 次迁移）· fields.js 是**唯一字段声明**
   index/            exact(FTS5 bigram) / dense / sparse / entity / chunk
   retrieve/         query · fuse(RRF) · expand · rank · admit · MMR
   lifecycle/        write 七步 · segment · strength · decay · threads · projects · derivation
   assemble/         预算阶梯 + 纯渲染
   surface/          9 个工具 + /memory 命令
-src/test/           39 个测试套件
+src/offline/        只被离线脚本使用的抽取器（不打进 dist）
+src/test/           42 个测试套件
 dist/dsh-loom/      可安装产物
 scripts/            运维脚本（回填 / 线索抽取 / 项目分组 / 延迟基准 / API 推送）
 eval/bench/         评测装置与全部实验报告（77 份）
@@ -379,10 +384,14 @@ DASHBOARD-DESIGN.html  项目展板
 
 ## 路线
 
-**1.0 = 模型改进阶段结束。** 后续是**精简**：去掉实测无效的部分（实体通道、二跳、
-in-place merge 等），平衡速度 / 上下文 / 检索质量。
+**1.1 = 精简阶段第一轮完成。**
 
-验收标准：功能测评 12/12 不变 · LoCoMo 非对抗下降 < 4.5pp · search ≤ 80ms · 注入 ≤ 4k tok。
+- 删掉"写了没接"的部分：3 个空配置、3 个空常量、1 张空表、4 处手写字段白名单 → 1 处声明
+- 实体通道默认关闭（实测负收益）
+- GC 改为**先隔离再删**，并补上 `/memory archived` / `/memory restore`
+- 文件层脱离模型依赖：不配模型也会在对话进行中落盘原文与 chunk
+
+已知遗留见 `design/SIMPLIFY-AUDIT.md` 与 `design/GC-QUARANTINE-AND-L0.md` 末尾的"仍然存在"。
 
 ---
 

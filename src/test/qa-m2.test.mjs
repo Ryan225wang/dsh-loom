@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { migrate, openDb, userVersion, vecEnabled } from '../lib/store/db.js'
+import { CODE_SCHEMA_VERSION, migrate, openDb, userVersion, vecEnabled } from '../lib/store/db.js'
 import { searchVectors, upsertVector } from '../lib/index/dense.js'
 import { createStubEmbedder } from '../lib/embed/stub.js'
 import { apply } from '../lib/index.js'
@@ -124,7 +124,7 @@ try {
       hasVec: !!raw.prepare("SELECT name FROM sqlite_master WHERE name = 'memory_vec'").get(),
       flag: (raw.prepare("SELECT value FROM meta WHERE key = 'vec_enabled'").get() || {}).value,
     }))
-    assert.equal(shape.version, 14, '降级环境下 schema 仍必须是当前版本')
+    assert.equal(shape.version, CODE_SCHEMA_VERSION, '降级环境下 schema 仍必须是当前版本')
     assert.equal(shape.hasVec, false, '降级环境下不得建 memory_vec')
     assert.equal(shape.flag, '0', '降级环境下 meta.vec_enabled 必须写 0')
 
@@ -298,7 +298,7 @@ try {
       flag: (raw.prepare("SELECT value FROM meta WHERE key = 'vec_enabled'").get() || {}).value,
     }
     raw.close()
-    assert.equal(degraded.version, 14, '前置：库必须已经迁移到当前版本')
+    assert.equal(degraded.version, CODE_SCHEMA_VERSION, '前置：库必须已经迁移到当前版本')
     assert.equal(degraded.hasVec, false, '前置：无扩展时不得有 memory_vec')
     assert.equal(degraded.flag, '0', '前置：meta 必须记 0')
 

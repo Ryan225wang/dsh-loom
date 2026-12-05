@@ -28,44 +28,11 @@ import {
 } from '../core.js'
 import { bumpIndexVersion, tx, vecEnabled } from './db.js'
 
-const MEMORY_COLUMNS = [
-  'id',
-  'kind',
-  'category',
-  'scope',
-  'title',
-  'text',
-  'keywords_explicit',
-  'keywords_derived',
-  'importance',
-  'confidence',
-  'status',
-  'created_at',
-  'updated_at',
-  'valid_from',
-  'valid_to',
-  'superseded_by',
-  'session_id',
-  'seq_from',
-  'seq_to',
-  'summary_seq',
-  'compaction_id',
-  'token_count',
-  'source_kind',
-  'source_session',
-  'source_seq',
-  'hits',
-  'last_hit_at',
-  'pinned',
-  'embed_state',
-  'hash',
-  'score',
-  'score_source',
-  'captured_until',
-  'speaker',
-  'evidence_dia',
-  'embed_text',
-]
+// 列清单来自 fields.js 的**单一声明**（本文件不再手写白名单）。
+// 历史上这份清单漏掉过 score / speaker / value_key 等字段，导致"写进 row 但落不了库"。
+import { MEMORY_COLUMNS, INPUT_ONLY, assertKnownRowFields, MEMORY_FIELDS, collectFromInput, fillFallbacks } from './fields.js'
+
+export { MEMORY_COLUMNS, INPUT_ONLY }
 
 // DDL 默认值（DATA §2 / §3）；K 中没有对应项。
 const DEFAULT_CONFIDENCE = 0.8
@@ -184,7 +151,10 @@ function normalizeMemoryRow(input) {
     ? toJsonArray(input.keywords_derived, 'keywords_derived')
     : JSON.stringify(extractKeywords(`${title} ${text}`))
 
+  // ★ 同 core.makeRow：先按声明收集（含 aliases / stage / stale_reason / captured_until），
+  //   再用手动归一化的值覆盖。这样"声明了但没归一化"的洞就补上了。
   const row = {
+    ...collectFromInput(input),
     id,
     kind,
     category,
@@ -223,11 +193,78 @@ function normalizeMemoryRow(input) {
     evidence_dia: input.evidence_dia ?? null,
     embed_text: input.embed_text ?? null,
     embed_state: embedState,
+    value_key: input.value_key ?? input.valueKey ?? null,
+    directive: input.directive ? 1 : 0,
     hash: typeof input.hash === 'string' && input.hash
       ? input.hash
       : memoryHash({ kind, category, title, text }),
   }
+  // 按声明补齐 fallback（只补 undefined，不覆盖显式值——否则显式 stage:'dormant'
+  // 会被默认值 'active' 顶掉，QA 抓到的 BUG-1 就是这个）。
+  fillFallbacks(row)
+  // ★ 未知字段当场报错，而不是悄悄丢掉（这是本项目丢过四次字段的根因）。
+  // 注意只检查"看起来像行字段"的键：控制参数（changed/derivedFrom/keywords/valueKey 等）
+  // 已在 INPUT_ONLY 里显式登记。
+  const stray = Object.keys(input).filter((k) => !MEMORY_COLUMNS.includes(k) && !INPUT_ONLY.includes(k))
+  if (stray.length) {
+    throw Object.assign(
+      new Error(
+        `normalizeMemoryRow: 未知输入字段 ${stray.join(', ')} —— 它不会落库；` +
+        `请先在 lib/store/fields.js 的 MEMORY_FIELDS（或 INPUT_ONLY）里声明。`,
+      ),
+      { code: 'UNKNOWN_FIELD', fields: stray },
+    )
+  }
   return row
+}
+
+// ---------------------------------------------------------------------------
+// 隔离区（archived）：列出 / 恢复
+// ---------------------------------------------------------------------------
+
+/** 列出隔离区的行（最近归档的在前）。 */
+export function listArchived(db, limit = 20) {
+  return db
+    .prepare(
+      `SELECT id, title, category, score, importance, valid_to, created_at
+         FROM memory
+        WHERE status = 'archived'
+        ORDER BY COALESCE(valid_to, updated_at) DESC, created_at DESC
+        LIMIT ?`,
+    )
+    .all(Math.max(1, Math.min(Number(limit) || 20, 500)))
+}
+
+/**
+ * 把隔离区的一行恢复到 active。
+ *
+ * 为什么需要：GC 现在是"先隔离再删"，误伤的代价从"消失"变成"暂时不可见"——
+ * 但如果没有恢复入口，那等于只是把丢失推迟了一步。
+ * 恢复时清 valid_to（active 的 CHECK 要求它为空）并把 stage 拉回 active。
+ */
+export function restoreArchived(db, id) {
+  return tx(db, () => {
+    const cur = db.prepare("SELECT id, status FROM memory WHERE id = ?").get(String(id))
+    if (!cur) return { ok: false, reason: 'not-found' }
+    if (cur.status !== 'archived') return { ok: false, reason: `not-archived:${cur.status}` }
+    db.prepare("UPDATE memory SET status = 'active', stage = 'active', valid_to = NULL, updated_at = ? WHERE id = ?")
+      .run(Date.now(), String(id))
+    bumpIndexVersion(db)
+    return { ok: true, id: String(id) }
+  })
+}
+
+/** 恢复全部隔离行（返回条数）。 */
+export function restoreAllArchived(db) {
+  return tx(db, () => {
+    const rows = db.prepare("SELECT id FROM memory WHERE status = 'archived'").all()
+    if (!rows.length) return { ok: true, restored: 0 }
+    const upd = db.prepare("UPDATE memory SET status = 'active', stage = 'active', valid_to = NULL, updated_at = ? WHERE id = ?")
+    const at = Date.now()
+    for (const r of rows) upd.run(at, r.id)
+    bumpIndexVersion(db)
+    return { ok: true, restored: rows.length }
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -239,7 +276,7 @@ function normalizeMemoryRow(input) {
  * @returns {{inserted: boolean, id: string}} 重复时 inserted=false 且 id 为已存在行
  */
 export function insertMemory(db, input) {
-  const row = normalizeMemoryRow(input)
+  const row = assertKnownRowFields(normalizeMemoryRow(input), 'insertMemory')
   return tx(db, () => {
     const sql = `INSERT OR IGNORE INTO memory (${MEMORY_COLUMNS.join(', ')}) VALUES (${MEMORY_COLUMNS
       .map(() => '?')

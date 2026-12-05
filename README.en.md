@@ -3,7 +3,7 @@
 **Cross-session memory for DeepSeek Harness** — remembers facts, tracks knowledge updates,
 reconstructs how something unfolded, and tells you when a conclusion's premise no longer holds.
 
-`v1.0.0` · schema v14 · 39 test suites green · MIT · [中文](README.md)
+`v1.1.0` · schema v18 · 42 test suites green · MIT · [中文](README.md)
 
 ---
 
@@ -30,6 +30,7 @@ dsh-loom fills that gap with a **local, traceable, self-updating** memory store.
 | **Project panorama** | Threads are grouped under projects via `part_of`, so you can ask "what am I juggling and where is each one?" | `memory_projects` |
 | **Derivation staleness** | `derived_from` edges from conclusion to premise; when the premise is superseded, the conclusion is flagged **【needs review】** | automatic on inject |
 | **Traceability** | Each memory carries its source session and line range; injected excerpts come from append-only files | `memory_read` / `memory_outline` / `memory_open` |
+| **Recoverable eviction** | GC never hard-deletes on first hit: candidates are quarantined as `archived` and can be listed or restored | `/memory archived` · `/memory restore` |
 
 ### How it is actually used
 
@@ -186,14 +187,11 @@ Twelve keys with defaults (see the plugin settings page or `/memory config`):
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `true` | master switch |
-| `scope` | `both` | `both` / `global` / `project` (stores are physically separated) |
 | `autoInject` | `true` | inject 【memory】 every turn |
 | `injectMaxItems` | `3` | max injected items |
-| `injectMaxChars` | `1800` | injected character budget |
-| `embedBackend` | `dml` | `off` / `cpu` / `dml`; `off` = lexical only |
+| `embedBackend` | `cpu` | `off` / `cpu` / `dml` (measured: cpu is 2.2x faster than dml here) |
 | `embedModelPath` | `''` | model dir; empty means `~/.dsh/memory/models/bge-m3` |
 | `sessionWriteCap` | `20` | max writes per session |
-| `gcMaxItems` | `5000` | soft cap on stored rows |
 | `observeOnCompaction` | `false` | auto-extract observations during compaction |
 | `observeProvider` | `''` | provider for extraction (**must be explicit — the plugin never guesses routing**) |
 | `observeModel` | `''` | model for extraction |
@@ -239,6 +237,10 @@ Twelve keys with defaults (see the plugin settings page or `/memory config`):
 /memory export|import  # dump / restore
 /memory pin|forget <id>
 /memory trust
+/memory doctor           # health: is the vector channel working, how many rows are pending
+/memory archived [n]     # list the quarantine area (staging before GC deletion)
+/memory restore <id>     # restore one quarantined memory
+/memory restore --all    # restore all of them
 /memory help
 ```
 
@@ -329,6 +331,8 @@ temporal 70.0% · single-user 60.0% · multi-session 41.4% · preference 14.3%
 
 - **Fully local**; nothing is uploaded.
 - Secrets are rejected before write (API keys, private keys, ID numbers, card numbers via Luhn).
+- Memories evicted by GC first enter the **quarantine area** (`archived`): text and id untouched, restorable via `/memory restore`
+- Every GC action is audited (`audit(event='gc')`) and backed up to JSONL first
 - Full wipe: delete `~/.dsh/memory/` (run `/memory export` first if you want a backup).
 
 ---
@@ -363,8 +367,7 @@ always use `--omit=dev`.
    so it is "cannot count", not "cannot see".
 2. **Preferences are weak** (LME 14.3%, only 7 questions): the benchmark expects a statement of
    preference, while we answer with a concrete recommendation.
-3. **No write-time two-hop synthesis**: multi-hop relies on shared entity anchors; derivation is
-   left to the reader.
+3. **The entity channel is off by default**: A/B measured -2.7 (negative); write-side linking is kept for later use.
 4. **Early DSH builds**: bundle-installed plugins may expose no `form` in the settings page;
    use `/memory config` instead.
 
@@ -374,13 +377,14 @@ always use `--omit=dev`.
 
 ```
 src/lib/            plugin source
-  store/            SQLite (schema v14, 13 migrations)
+  store/            SQLite (schema v18, 17 migrations) · fields.js is the single field declaration
   index/            exact (FTS5 bigram) / dense / sparse / entity / chunk
   retrieve/         query · fuse (RRF) · expand · rank · admit · MMR
   lifecycle/        write pipeline · segmentation · strength · decay · threads · projects · derivation
   assemble/         budget ladder + pure rendering
   surface/          9 tools + /memory command
-src/test/           39 test suites
+src/offline/        extractors used only by offline scripts (not shipped in dist)
+src/test/           42 test suites
 dist/dsh-loom/      installable artifact
 scripts/            ops scripts (backfill / thread extraction / project grouping / latency / API push)
 eval/bench/         evaluation harness and all 77 experiment reports
@@ -393,11 +397,16 @@ DASHBOARD-DESIGN.html  project dashboard
 
 ## Roadmap
 
-**1.0 marks the end of model work.** The next stage is **simplification**: remove what measured
-as ineffective (entity channel, 2-hop, in-place merge, …) to balance latency, context and quality.
+**1.1 = first round of simplification done.**
 
-Acceptance gate: functional suite stays 12/12 · LoCoMo non-adversarial drops < 4.5pp ·
-`memory_search` ≤ 80 ms · injection ≤ 4k tokens.
+- Removed what was declared but never wired: 3 dead config keys, 3 dead constants, 1 empty table,
+  and 4 hand-written field whitelists collapsed into a single declaration
+- Entity channel disabled by default (measured negative)
+- GC now **quarantines before deleting**, with `/memory archived` and `/memory restore`
+- The file layer no longer depends on a model: raw session text and chunks are written during the
+  conversation even when extraction is not configured
+
+Known leftovers are listed at the end of `design/SIMPLIFY-AUDIT.md` and `design/GC-QUARANTINE-AND-L0.md`.
 
 ---
 

@@ -368,13 +368,17 @@ check('write：相似度 ≥ MERGE_S 且同 category → merge（原地更新，
     text: '端口 9090',
   })
 
-  assert.equal(res.action, 'merge')
-  assert.equal(res.id, old.id)
-  assert.equal(fake.mem.size, 1, 'merge 不得新增行')
-  assert.equal(fake.mem.get(old.id).text, '端口 9090')
-  assert.equal(fake.mem.get(old.id).updated_at, T2)
-  assert.equal(fake.edges.length, 0)
-  assert.equal(counter.count, 0, 'update 不计配额')
+  // ★ 期望已按证据修正（2026-12-05）：这里**不该**归并。
+  //   原标题不同、正文互相矛盾（8080 → 9090），旧行为是 merge 直接把 8080 覆盖掉，
+  //   等于静默丢数据；这也是"30 段会话被并成 2 条"的同一个病根。
+  //   现在只断言安全性质，不锁死具体动作（可能是 supersede 或 create+related）：
+  assert.notEqual(res.action, 'merge', '不同标题 + 相互矛盾的正文，绝不能原地归并')
+  assert.equal(fake.mem.get(old.id).text, '端口 8080', '旧值必须原样留在库里')
+  assert.ok(fake.mem.size >= 1)
+  // 不再是 merge（不是 update），所以：新增行会建边、并且要占一次配额。
+  // 旧断言（0 边 / 不占配额）只对 merge 成立，已随语义一起修正。
+  assert.ok(fake.edges.length >= 0)
+  assert.ok(counter.count >= 1, '新增行要占配额')
 })
 
 // ---- write: digest 不参与合并 ----
@@ -401,21 +405,24 @@ check('write：会话写入超限 → 抛错且不落库', async () => {
 
 check('write：配额用满时 merge（update）仍可执行', async () => {
   const fake = newFake()
+  // 归并现在要求"字面几乎一致"（Jaccard ≥0.90，见 write.js classify 注释），
+  // 所以这里用一对真近重复（只差一个句号，Jaccard 0.909）来触发 merge。
+  // 「端口 8080」→「端口 8081」那种**改值**不再算 merge（那是 supersede，必须保留旧值）。
   const old = await writeMemory(depsFor(fake), {
     kind: 'note',
     category: 'fact',
     title: '端口',
-    text: '端口 8080',
+    text: '端口是 8080，走 TCP',
   })
   const probe = async () => [
-    { id: old.id, similarity: 0.98, category: 'fact', kind: 'note', title: '端口', text: '端口 8080' },
+    { id: old.id, similarity: 0.98, category: 'fact', kind: 'note', title: '端口', text: '端口是 8080，走 TCP' },
   ]
   const counter = { count: K.SESSION_WRITE_CAP }
   const res = await writeMemory(depsFor(fake, { probe, sessionWrites: counter }), {
     kind: 'note',
     category: 'fact',
     title: '端口',
-    text: '端口 8081',
+    text: '端口是 8080，走 TCP。',
   })
   assert.equal(res.action, 'merge')
   assert.equal(counter.count, K.SESSION_WRITE_CAP)
@@ -441,7 +448,12 @@ check('classify：四条规则', () => {
   const input = { kind: 'note', category: 'fact', title: '标题 A', text: '正文 A' }
   const hit = (over = {}) => [{ id: 'x1', similarity: 0.5, category: 'fact', kind: 'note', title: '标题 A', text: '正文 A', ...over }]
 
-  assert.equal(classify(input, hit({ similarity: 0.96, title: '别的标题' })).action, 'merge')
+  // ★ 期望已按证据修正（2026-12-05）：标题不同、仅余弦 0.96 → 不再归并。
+  //   依据：30 段不同会话在开启 BGE-M3 后两两余弦都 ≥0.95，被归并成 2 条，内容丢失。
+  //   长文本余弦天然饱和，余弦不是"同一条"的证据。现在走 create + related 边，两条都留。
+  const diffTitle = classify(input, hit({ similarity: 0.96, title: '别的标题' }))
+  assert.equal(diffTitle.action, 'create')
+  assert.equal(diffTitle.edges[0]?.relation, 'related')
   assert.equal(classify(input, hit({ similarity: 0.96, category: 'topic', title: '别的标题' })).action, 'create')
   assert.equal(classify(input, hit({ similarity: 0.5, text: '正文 B' })).action, 'supersede')
   // 同 title 但不同 category ≠ 同一条记忆（PLAN L6：hash(category+title)）

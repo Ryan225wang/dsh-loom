@@ -37,7 +37,9 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-cfg-'))
   assert.equal(coerceValue('enabled', 'TRUE', DEFAULTS), true)
   assert.equal(coerceValue('injectMaxItems', '7', DEFAULTS), 7)
   assert.throws(() => coerceValue('injectMaxItems', 'abc', DEFAULTS), /需要数字/)
-  assert.throws(() => coerceValue('scope', 'everywhere', DEFAULTS), /both\/global\/project/)
+  // scope 已于 2026-12-05 删除：它暴露在配置里但没有任何代码读取
+  // （见 design/SIMPLIFY-AUDIT.md），现在传它应当直接报「未知配置项」。
+  assert.throws(() => coerceValue('scope', 'everywhere', DEFAULTS), /未知配置项/)
   assert.throws(() => coerceValue('embedBackend', 'gpu', DEFAULTS), /off\/cpu\/dml/)
   assert.throws(() => coerceValue('nope', 1, DEFAULTS), /未知配置项/)
   // 字符串字段不做白名单
@@ -47,10 +49,11 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-cfg-'))
 // --- 4. 合并顺序：宿主值被覆盖层盖住，未覆盖的保持宿主值 ---
 {
   writeOverlay(dir, { injectMaxItems: 9, embedBackend: 'dml' })
-  const { config, overlay } = withOverlay({ ...DEFAULTS, gcMaxItems: 1234 }, dir)
+  // gcMaxItems 同样已删除（没有接线），改用仍然存在的 sessionWriteCap 验证同一性质
+  const { config, overlay } = withOverlay({ ...DEFAULTS, sessionWriteCap: 1234 }, dir)
   assert.equal(config.injectMaxItems, 9, '覆盖层优先')
   assert.equal(config.embedBackend, 'dml')
-  assert.equal(config.gcMaxItems, 1234, '未覆盖的键沿用宿主值')
+  assert.equal(config.sessionWriteCap, 1234, '未覆盖的键沿用宿主值')
   assert.deepEqual(Object.keys(overlay).sort(), ['embedBackend', 'injectMaxItems'])
 }
 

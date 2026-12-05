@@ -3,7 +3,9 @@
 // 七步：归一化校验 → 幂等 → probe top-3 → classify → 单事务落库 → （embed/audit 留给 M2/M4）→ 返回。
 // 事务边界：insert/update + 边 + setStatus 必须同进同退。
 
-import { CATEGORIES, K, KINDS, makeRow, memoryHash, normalizeText } from '../core.js'
+import { CATEGORIES, K, KINDS, looksLikePreference, makeRow, memoryHash, normalizeText, valueKeyOf } from '../core.js'
+import { upsertValue } from './values.js'
+import { MEMORY_COLUMNS, INPUT_ONLY, isKnownInput } from '../store/fields.js'
 import { tx as dbTx } from '../store/db.js'
 import { detectContradiction } from './polarity.js'
 import { recordEvent } from './events.js'
@@ -12,13 +14,14 @@ import { linkDerivation, propagateStale } from './derivation.js'
 /** IMPL §12：probe 取 top-3 相似。 */
 export const PROBE_LIMIT = 3
 
-// 白名单：normalizeInput 只保留这些「透传」字段。
-// 曾经漏了 score / score_source —— 价值分在写入管道里被静默丢掉，
-// 库里全是 null、排序与过期全按 importance 回落。加字段时务必同步这里。
+// 透传白名单：normalizeInput 只保留这些字段，其余交给 makeRow/normalizeMemoryRow 校验。
+//
+// ★ 这份清单以前是**手写的第三处白名单**（与前两处：repo 的列清单、normalizeMemoryRow）。
+//   它漏过一次 score / score_source，导致价值分在管道里被静默丢掉。
+//   现在从 store/fields.js 的**单一声明**派生：所有列名 + 显式登记的输入别名。
 const TRANSIENT = [
-  'importance', 'confidence', 'keywords', 'pinned',
-  'score', 'score_source',
-  'seq_from', 'seq_to', 'source_kind', 'source_session', 'source_seq', 'id',
+  ...MEMORY_COLUMNS,
+  ...INPUT_ONLY.filter((k) => !MEMORY_COLUMNS.includes(k)),
 ]
 
 function sameIdentity(a, b) {
@@ -27,6 +30,28 @@ function sameIdentity(a, b) {
     a?.category === b?.category &&
     normalizeText(a?.title, K.MAX_TITLE) === normalizeText(b?.title, K.MAX_TITLE)
   )
+}
+
+/**
+ * 字符 bigram 的 Jaccard（0..1）。
+ *
+ * 为什么归并还需要它：长文本的**余弦会饱和**——19 段不同的日常对话在 BGE-M3 下
+ * 两两余弦都能到 0.985，只看余弦就会把它们归并成 1 条（实测发生过，内容直接丢）。
+ * "同一条记忆的重述"必然**文字也像**，所以再加一道词面重叠。
+ */
+function textJaccard(a, b) {
+  const grams = (t) => {
+    const s = String(t ?? '').replace(/\s+/g, '').toLowerCase()
+    const out = new Set()
+    for (let i = 0; i + 1 < s.length; i++) out.add(s.slice(i, i + 2))
+    return out
+  }
+  const A = grams(a)
+  const B = grams(b)
+  if (!A.size || !B.size) return 0
+  let hit = 0
+  for (const g of A) if (B.has(g)) hit++
+  return hit / (A.size + B.size - hit)
 }
 
 function sim(v) {
@@ -49,7 +74,33 @@ export function classify(input, probe, opts = {}) {
   // 规则重叠时要分清楚：同标题、但正文不同，到底算"同一件事说得更全"还是"新版本"？
   //   近重复（≥ NEAR_DUP_S）→ 归并（原地更新 + 抬权重）
   //   明显不同（MERGE_S ≤ s < NEAR_DUP_S）→ 取代（新行 + refines 边，保留演变痕迹）
-  const nearDup = s >= K.NEAR_DUP_S
+  // ★ 归并必须要求"同一条"，不能只看余弦。
+  //   实测（30 段不同会话、开启 BGE-M3）：两两余弦都 ≥0.95，
+  //   于是 30 段被归并成 2 条——**内容丢了**（main 保留"更长的那份"，另一份没了）。
+  //   长文本的余弦天然饱和（同两个人、同一话题域），余弦不是"同一条"的证据。
+  //   新判据：
+  //     ① 同 category + 同标题（同一条的重述）→ 允许归并
+  //     ② 或余弦 ≥ 0.985（几乎逐字相同）→ 允许归并（真重复）
+  //     ③ 其余高相似 → 建 related 边，两条都留（不丢信息）
+  // ★ 归并判据（2026-12-05 标定后收紧，见 scripts/sweep-merge-rules.mjs）：
+  //   实测 20 对"同一事实改写"与 180 对"不同内容"：
+  //     TRUE  余弦 min 0.853 / p50 0.975 / max 0.978，Jaccard p50 0.313
+  //     FALSE 余弦 max 0.882，Jaccard（长文本）p50 0.512
+  //   → **余弦分不开这两类**（TRUE 下限 0.853 低于 FALSE 上限 0.882）；
+  //     Jaccard 也分不开（中文二元组在任何两段中文里都重叠很多）。
+  //   任何"相似度阈值"都在赌：放宽 → 吞掉不同内容（实测丢过 17 段），收紧 → 真重复不合并。
+  //   取**宁可重复、不可丢失**：只有以下两种才归并
+  //     ① 同 category + 同标题（就是同一条的重述）
+  //     ② 字面几乎一致（Jaccard ≥ 0.85，真重复）
+  //   其余高相似一律 create + related 边，两条都留。
+  const identity = sameIdentity(top, input)
+  const lexical = textJaccard(`${input.title} ${input.text}`, `${top?.title ?? ''} ${top?.text ?? ''}`)
+  // ★ 只有"字面几乎一致"才归并（Jaccard ≥ 0.90）。
+  //   为什么不给"同标题"开口子：一次标定发现，把「正文 A」改成「正文 B」这种**改版**
+  //   的 Jaccard 也很高（0.7+），用标题+中等阈值会把"改版"当"重述"合并掉——
+  //   而改版必须走 supersede（旧行留 valid_to，历史可查）。
+  //   0.90 这一档：不同标题的 FALSE 对最高 0.577，真重复对（逐字相同）接近 1.0 → 不误伤。
+  const nearDup = lexical >= 0.90
 
   // ⓪ 矛盾/冲突：**绝不归并**。
   //   Mem0 2026 把 UPDATE/DELETE 改成 ADD-only，原因就是"覆盖抹掉了关键信息"。
@@ -147,8 +198,25 @@ function normalizeInput(raw) {
     throw new Error(`writeMemory: invalid category: ${category}`)
   }
 
+  // ★ 未知字段当场报错，而不是被 TRANSIENT 静默过滤掉。
+  //   这是 BUG-3：事故真正发生的地方是"LLM/工具填错字段名"（如 valuekey 全小写），
+  //   而过滤发生在校验之前 —— 于是响亮失败只覆盖到 repo 层，覆盖不到这里。
+  const stray = Object.keys(src).filter((k) => !isKnownInput(k))
+  if (stray.length) {
+    throw Object.assign(
+      new Error(
+        `writeMemory: 未知字段 ${stray.join(', ')} —— 它们不会落库。` +
+        `合法字段见 lib/store/fields.js（列名或 INPUT_ONLY）。`,
+      ),
+      { code: 'UNKNOWN_FIELD', fields: stray },
+    )
+  }
+
   const out = { kind, category, title, text }
   for (const k of TRANSIENT) if (src[k] !== undefined) out[k] = src[k]
+  // v15：偏好与值历史键在归一化阶段定下来（下游只读这两个字段）
+  out.directive = looksLikePreference({ ...src, title, text }) ? 1 : 0
+  out.value_key = valueKeyOf(src) || null
   return out
 }
 
@@ -242,8 +310,11 @@ export async function writeMemory(deps, rawInput) {
 
   // ⑤ 配额：只有真正新增/取代才算一次写；merge 是 update、digest 不计
   const counted = action !== 'merge' && input.kind !== 'digest'
-  if (counted && sessionWriteCount(d.sessionWrites) >= K.SESSION_WRITE_CAP) {
-    throw new Error(`writeMemory: session write cap reached (${K.SESSION_WRITE_CAP})`)
+  // 配额来自 deps.cap（插件配置），缺省才用 K 的常量。
+  // 此前只认常量：config.sessionWriteCap 暴露在设置页上，但改了没有任何效果。
+  const writeCap = Number.isFinite(Number(d.cap)) && Number(d.cap) > 0 ? Number(d.cap) : K.SESSION_WRITE_CAP
+  if (counted && sessionWriteCount(d.sessionWrites) >= writeCap) {
+    throw new Error(`writeMemory: session write cap reached (${writeCap})`)
   }
 
   let id = null
@@ -271,6 +342,19 @@ export async function writeMemory(deps, rawInput) {
         patch.score_source = 'merge'
       }
       repo.updateMemory(db, id, patch, nowMs)
+      // v15：归并带来的往往是"最新的值"，同样要进值历史（同值则不重复记）
+      if (input.value_key) {
+        try {
+          upsertValue(db, {
+            key: input.value_key,
+            value: input.text,
+            date: new Date(nowMs).toISOString().slice(0, 10),
+            memoryId: id,
+            changed: input.changed === true,
+            now: nowMs,
+          })
+        } catch { /* 值历史失败不影响记忆写入 */ }
+      }
     })
   } else {
     const row = makeRow(input, {
@@ -291,6 +375,19 @@ export async function writeMemory(deps, rawInput) {
       const premises = Array.isArray(input.derivedFrom) ? input.derivedFrom : []
       if (premises.length) {
         try { linkDerivation(db, id, premises, nowMs) } catch { /* 建边失败不影响主写入 */ }
+      }
+      // v15：值历史。同一 key 的多个值排成一条线，冲突显式标注。
+      if (input.value_key) {
+        try {
+          upsertValue(db, {
+            key: input.value_key,
+            value: input.text,
+            date: new Date(nowMs).toISOString().slice(0, 10),
+            memoryId: id,
+            changed: input.changed === true,
+            now: nowMs,
+          })
+        } catch { /* 值历史失败不影响记忆写入 */ }
       }
       // 双强度引擎的输入：每次创建都记一条 encode。
       // 之前漏了这一步 —— 746 条记忆只有 2 条 encode 事件，

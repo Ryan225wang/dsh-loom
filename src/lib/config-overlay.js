@@ -13,9 +13,12 @@ export const OVERLAY_FILE = 'config.json'
 
 /** 允许通过覆盖层修改的键（与 Config schema 一一对应）。 */
 export const OVERLAY_KEYS = Object.freeze([
-  'enabled', 'scope', 'injectMaxItems', 'injectMaxChars', 'autoInject',
-  'embedBackend', 'embedModelPath', 'sessionWriteCap', 'gcMaxItems',
+  'enabled', 'injectMaxItems', 'autoInject',
+  'embedBackend', 'embedModelPath', 'sessionWriteCap',
   'observeOnCompaction', 'observeProvider', 'observeModel',
+  // 读时重判（v15）：这是本项目第五处"清单式白名单"，
+  // config.js 加键时必须同步这里，否则覆盖层写得进去、插件读不到。
+  'rejudge', 'rejudgeProvider', 'rejudgeModel', 'rejudgeMax',
 ])
 
 export function overlayPath(memoryDir) {

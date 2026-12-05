@@ -1,6 +1,6 @@
 {
   "name": "dsh-loom",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "跨会话记忆 for DeepSeek Harness：三通道检索、压缩时摘要与观察抽取、token 预算注入、可治理可遗忘。",
   "type": "module",
   "main": "./lib/index.js",

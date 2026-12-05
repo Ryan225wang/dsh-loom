@@ -194,37 +194,52 @@ test('GC：maxItems=3 + 5 条 → 先备份（合法 JSONL）再删；重复 swe
 
   const deps = { db, repo, now: NOW, backupDir, maxItems: 3, maxBytes: 20 * 1024 * 1024 }
 
+  // ★ 语义已改（2026-12-05）：GC 第一次触线**只隔离**（status='archived'），不硬删。
+  //   起因：线上库 24.8MB 超 20MB 上限时，GC 静默硬删了 164 条记忆。
+  //   现在 active 的行永远不会被第一次 GC 删掉，最多暂时不可见（可恢复）。
   const first = sweep(deps)
   assert.equal(first.errors.length, 0, `sweep 不应报错：${JSON.stringify(first.errors)}`)
-  assert.equal(first.gcDeleted, 2, '5 条超 3 条上限，应删 2 条')
-  assert.ok(first.backupPath, 'GC 必须先产出备份路径')
+  assert.equal(first.gcDeleted, 0, '第一次触线不得硬删 active 行')
+  assert.equal(first.gcQuarantined, 2, '5 条超 3 条上限，应隔离 2 条')
+  assert.ok(first.backupPath, '隔离/删除前都必须先备份')
   assert.ok(fs.existsSync(first.backupPath), `备份文件应存在：${first.backupPath}`)
 
-  // 备份必须是合法 JSONL，且内容就是被删的两条
+  // 备份必须是合法 JSONL，且内容就是被隔离的两条（它们此刻还没被删）
   const lines = fs.readFileSync(first.backupPath, 'utf8').split('\n').filter(Boolean)
-  assert.equal(lines.length, 2, '备份行数应等于删除条数')
-  const saved = lines.map((line) => JSON.parse(line)) // 解析失败即测试失败
+  assert.equal(lines.length, 2, '备份行数应等于被隔离条数')
+  const saved = lines.map((line) => JSON.parse(line))
   for (const row of saved) {
     assert.equal(typeof row.id, 'string', '每行都必须带 memory id')
-    assert.equal(row.status, 'active')
+    assert.equal(row.status, 'active', '备份记录的是隔离前的状态')
   }
 
-  assert.equal(repo.countMemories(db), 3, 'GC 后应剩 3 条')
-  for (const row of saved) assert.equal(repo.getMemory(db, row.id), null, '备份里的行必须已被删除')
+  // 隔离：两行还在，只是 status/stage 变成 archived，正文一个字都不能改
+  for (const row of saved) {
+    const live = repo.getMemory(db, row.id)
+    assert.ok(live, '隔离不是删除：行必须还在')
+    assert.equal(live.status, 'archived', '被回收的候选应标成 archived')
+    assert.equal(live.text, row.text, '正文必须原样保留')
+    assert.ok(live.valid_to, 'archived 必须写 valid_to（CHECK 要求非 active 时非空）')
+  }
 
-  // 分数最低的 2 条（importance 0.20 / 0.35）被删，剩 0.50 / 0.65 / 0.80
-  const left = db.prepare('SELECT title FROM memory ORDER BY importance ASC').all()
+  // 分数最低的 2 条（0.20 / 0.35）被隔离；active 剩下 0.50 / 0.65 / 0.80
+  const left = db.prepare("SELECT title FROM memory WHERE status = 'active' ORDER BY importance ASC").all()
   assert.deepEqual(
     left.map((r) => r.title),
     ['GC 候选 2', 'GC 候选 3', 'GC 候选 4'],
   )
 
-  // 幂等：不再超限 → 不删、不备份
+  // 幂等：active 已不超限 → 不再隔离、不再备份
   const second = sweep(deps)
   assert.equal(second.errors.length, 0)
+  assert.equal(second.gcQuarantined ?? 0, 0)
   assert.equal(second.gcDeleted, 0)
-  assert.equal(second.backupPath, null, '没有删除就不应再备份')
   assert.equal(fs.readdirSync(backupDir).length, 1, '备份目录里应只有第一次的文件')
+
+  // 隔离区满了才真正回收：把阈值压到 0，再 sweep 一次必须删掉 archived 那两条
+  const third = sweep({ ...deps, quarantineCap: 0 })
+  assert.equal(third.gcDeleted, 2, '隔离区已满时应回收 archived 行')
+  for (const row of saved) assert.equal(repo.getMemory(db, row.id), null, '回收后行才真正消失')
 })
 
 test('GC：未超限时不删除、不备份', () => {
