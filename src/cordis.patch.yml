@@ -1,0 +1,6 @@
+# entry id 必须与插件内部使用的 settings 命名空间一致。
+# name 是包名，id 是 loader entry id，两者职责不同。
+- insert:
+    - id: loom-memory
+      name: dsh-loom
+      config: {}
