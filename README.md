@@ -2,7 +2,7 @@
 
 **DeepSeek Harness（DSH）的本地跨会话记忆插件** —— 记住事实、更新知识、串起过程、提醒你「这条结论的前提已经变了」。
 
-`v1.2.0` · schema v20 · 54 个测试套件 · MIT · [English](README.en.md) · [技术文档](docs/TECHNICAL.md)
+`v1.2.1` · schema v20 · 54 个测试套件 · MIT · [English](README.en.md) · [技术文档](docs/TECHNICAL.md)
 
 ---
 
@@ -55,7 +55,7 @@ DSH 的上下文压缩解决「这一轮塞不塞得下」，不解决「上次�
 
 | 项 | 要求 |
 |---|---|
-| DSH | `>= 0.3.0-rc.1 < 0.4.0-0`（见 `package.json` 的 `dsh.engines`） |
+| DSH | `^0.3.0-rc.1 \|\| ^0.4.0-rc.1`（兼容 0.3 与 0.4；已实测 0.4.0-rc.1） |
 | 系统 | Windows / macOS / Linux；使用 Node 内置 `node:sqlite` |
 | 磁盘 | 空白库约 1 MB；每千条记忆约 5 MB；BGE-M3 约 2.27 GB |
 | 网络 | 平时不需要；下载 embedding 模型时需要 |

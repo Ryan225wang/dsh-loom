@@ -2,7 +2,7 @@
 
 **Local cross-session memory for DeepSeek Harness (DSH)** — remember facts, update knowledge, connect the history of work, and flag conclusions whose premises have changed.
 
-`v1.2.0` · schema v20 · 54 test suites · MIT · [中文](README.md) · [Technical documentation](docs/TECHNICAL.md)
+`v1.2.1` · schema v20 · 54 test suites · MIT · [中文](README.md) · [Technical documentation](docs/TECHNICAL.md)
 
 ---
 
@@ -39,7 +39,7 @@ It is **not** a general knowledge-base QA system, an enforced-rule engine (use A
 
 | Item | Requirement |
 |---|---|
-| DSH | `>= 0.3.0-rc.1 < 0.4.0-0` (see `dsh.engines` in `package.json`) |
+| DSH | `^0.3.0-rc.1 \|\| ^0.4.0-rc.1` (0.3 and 0.4; verified on 0.4.0-rc.1) |
 | OS | Windows / macOS / Linux; uses Node's built-in `node:sqlite` |
 | Disk | empty DB ~1 MB; ~5 MB per 1k memories; BGE-M3 ~2.27 GB |
 | Network | not required at runtime; needed only to download the embedding model |
